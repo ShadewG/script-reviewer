@@ -1,6 +1,11 @@
 import OpenAI from "openai";
 import type { AITextResult } from "./shared";
 import { withModelRetry } from "./shared";
+import {
+  callOpenRouterDetailed,
+  isOpenRouterConfigured,
+  openRouterModel,
+} from "./openrouter";
 
 let _perplexity: OpenAI | null = null;
 function getPerplexity(): OpenAI {
@@ -24,6 +29,15 @@ export async function callSonarLegal(prompt: string): Promise<string> {
 }
 
 export async function callSonarDetailed(query: string): Promise<AITextResult> {
+  if (isOpenRouterConfigured()) {
+    return callOpenRouterDetailed(
+      openRouterModel("OPENROUTER_SONAR_MODEL", "perplexity/sonar-pro"),
+      "You are a precise web research assistant. Answer with sourced, concise findings.",
+      query,
+      { temperature: 0.1, maxTokens: 4096 }
+    );
+  }
+
   return withModelRetry(async () => {
     const res = await getPerplexity().chat.completions.create({
       model: "sonar-pro",

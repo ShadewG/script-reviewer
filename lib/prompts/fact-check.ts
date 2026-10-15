@@ -91,7 +91,7 @@ export function selectClaimsForFactCheck(
     if (!sig || seen.has(sig)) continue;
     seen.add(sig);
     selected.push({ line: item.line, claim: item.claim });
-    if (selected.length >= 10) break;
+    // No limit — include all unique claims
   }
   return selected;
 }
@@ -104,8 +104,9 @@ export function buildFactCheckPrompt(args: {
   documentFacts?: DocumentFacts[];
   candidateClaims: Array<{ line: number; claim: string }>;
   externalChecks?: Array<{ claim: string; result: string }>;
+  documentSearchResults?: string;
 }): string {
-  const { metadata, research, documentFacts, candidateClaims, externalChecks } = args;
+  const { metadata, research, documentFacts, candidateClaims, externalChecks, documentSearchResults } = args;
 
   return `Fact-check the selected claims from a true-crime documentary script.
 
@@ -116,8 +117,13 @@ VIDEO TITLE: ${metadata.videoTitle || "N/A"}
 SELECTED CLAIMS TO CHECK:
 ${candidateClaims.map((c) => `- line ${c.line}: ${c.claim}`).join("\n") || "None"}
 
-UPLOADED SOURCE DOCUMENTS:
+UPLOADED SOURCE DOCUMENTS (structured extractions):
 ${buildDocsSection(documentFacts)}
+
+${documentSearchResults ? `DOCUMENT TEXT SEARCH RESULTS (raw passages matched to claims):
+${documentSearchResults}
+
+IMPORTANT: The above passages are actual text from the uploaded documents, matched to specific claims. Use these to verify or contradict claims. If a passage supports a claim, mark it as "supported" with basis "documents" and cite the document name and page.` : ""}
 
 CASE RESEARCH:
 ${research ? JSON.stringify(research, null, 2) : "No research available."}

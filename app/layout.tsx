@@ -29,7 +29,8 @@ export default function RootLayout({
             <ChangelogProvider>{children}</ChangelogProvider>
           </ThemeProvider>
         </UserProvider>
-      </body>
+      <script async id="insanity-workspace" src="https://portal.insanity.team/workspace/shell.js?v=1" data-app="script-reviewer"></script>
+</body>
     </html>
   );
 }

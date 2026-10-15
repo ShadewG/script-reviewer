@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
 import { PDFDocument } from "pdf-lib";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7,6 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import type { DocumentFacts } from "./types";
 import { callGPTMiniDetailed } from "@/lib/ai/openai";
+import {
+  getOpenRouter,
+  isOpenRouterConfigured,
+  openRouterModel,
+} from "@/lib/ai/openrouter";
 
 const require = createRequire(import.meta.url);
 
@@ -136,6 +142,51 @@ async function extractFromContent(
   let result: string;
   for (let attempt = 1; ; attempt++) {
     try {
+      if (isOpenRouterConfigured()) {
+        const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
+        let isOpenRouterSupported = true;
+
+        for (const block of contentBlocks) {
+          if (block.type === "text") {
+            content.push({ type: "text", text: block.text });
+            continue;
+          }
+          if (block.type === "image") {
+            const source = block.source as {
+              type: string;
+              media_type: string;
+              data: string;
+            };
+            content.push({
+              type: "image_url",
+              image_url: {
+                url: `data:${source.media_type};base64,${source.data}`,
+              },
+            });
+            continue;
+          }
+          isOpenRouterSupported = false;
+          break;
+        }
+
+        if (isOpenRouterSupported) {
+          const response = await getOpenRouter().chat.completions.create({
+            model: openRouterModel(
+              "OPENROUTER_VISION_MODEL",
+              "anthropic/claude-sonnet-4.6"
+            ),
+            max_tokens: 32000,
+            temperature: 0.1,
+            messages: [
+              { role: "system", content: EXTRACTION_SYSTEM },
+              { role: "user", content },
+            ],
+          });
+          result = response.choices[0]?.message?.content ?? "";
+          break;
+        }
+      }
+
       const stream = getAnthropic().messages.stream({
         model: "claude-sonnet-4-6",
         max_tokens: 32000,
@@ -169,6 +220,20 @@ async function extractFromContent(
   return parseExtractionJson(result, fileName);
 }
 
+function sanitizeJsonString(input: string): string {
+  // Fix GPT outputting bare number lists for page fields:
+  //   "page": 45,    ", 48, 52, 54, 57"  →  "page": 45
+  //   "page": 45, 48, 52                  →  "page": 45
+  let s = input;
+  s = s.replace(
+    /"page"\s*:\s*(\d+)\s*,\s*"?,?\s*\d[\d\s,]*"?/g,
+    '"page": $1'
+  );
+  // Fix "pageRefs": [1, 3, ] (trailing comma in arrays)
+  s = s.replace(/,\s*([}\]])/g, "$1");
+  return s;
+}
+
 function parseExtractionJson(
   rawResult: string,
   fileName: string
@@ -183,23 +248,33 @@ function parseExtractionJson(
     if (match) cleaned = match[0];
   }
 
+  // Pre-sanitize common GPT JSON mistakes
+  cleaned = sanitizeJsonString(cleaned);
+
   try {
     return JSON.parse(cleaned);
   } catch {
     // Fix truncated JSON: find last complete entry, close brackets
     try {
       let fixed = cleaned;
+
+      // Drop everything after the last cleanly-closed object or array element
       const lastGoodPoints = [
         fixed.lastIndexOf("},"),
         fixed.lastIndexOf("],"),
         fixed.lastIndexOf('"],'),
         fixed.lastIndexOf("true,"),
         fixed.lastIndexOf("false,"),
+        fixed.lastIndexOf("}]"),     // end of array of objects
+        fixed.lastIndexOf('"}'),     // end of string value in object
       ].filter((i) => i > 0);
 
       if (lastGoodPoints.length > 0) {
         const cutAt = Math.max(...lastGoodPoints);
-        fixed = fixed.slice(0, cutAt + 1);
+        // For "}]" or '"}'  keep the full closing token
+        const nextChar = fixed[cutAt + 1];
+        const extra = nextChar === "]" || nextChar === "}" ? 2 : 1;
+        fixed = fixed.slice(0, cutAt + extra);
       } else {
         const quoteCount = (fixed.match(/(?<!\\)"/g) || []).length;
         if (quoteCount % 2 !== 0) fixed += '"';
@@ -210,8 +285,8 @@ function parseExtractionJson(
       const braceCloses = (fixed.match(/\}/g) || []).length;
       const bracketOpens = (fixed.match(/\[/g) || []).length;
       const bracketCloses = (fixed.match(/\]/g) || []).length;
-      for (let i = 0; i < braceOpens - braceCloses; i++) fixed += "}";
       for (let i = 0; i < bracketOpens - bracketCloses; i++) fixed += "]";
+      for (let i = 0; i < braceOpens - braceCloses; i++) fixed += "}";
       const parsed = JSON.parse(fixed);
       console.log(
         `[upload-docs] Recovered truncated JSON for "${fileName}" (${Object.keys(parsed).length} keys)`
@@ -439,6 +514,7 @@ async function extractFromPdfText(
 
   const merged = normalizeDocumentFacts(mergeExtractions(parts, fileName));
   merged.rawTextPreview = trimToMax(trimmed, 5000);
+  merged.rawText = trimmed;
   return merged;
 }
 

@@ -1,4 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
+import {
+  getOpenRouter,
+  isOpenRouterConfigured,
+  openRouterModel,
+} from "../ai/openrouter";
 import type { VideoFrameRisk } from "../pipeline/types";
 
 const ANALYSIS_RETRIES = 2;
@@ -182,6 +188,42 @@ async function analyzeFramesBase64(
 ): Promise<VideoFrameRisk[]> {
   for (let attempt = 1; ; attempt++) {
     try {
+      if (isOpenRouterConfigured()) {
+        const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
+        for (const frame of frames) {
+          content.push({
+            type: "image_url",
+            image_url: {
+              url: `data:image/jpeg;base64,${frame.base64}`,
+            },
+          });
+          content.push({
+            type: "text",
+            text: frame.label,
+          });
+        }
+        content.push({
+          type: "text",
+          text: `Review this ${frames.length > 1 ? "sequence of nearby frames" : "frame"} for policy/privacy risks.`,
+        });
+
+        const response = await getOpenRouter().chat.completions.create({
+          model: openRouterModel(
+            "OPENROUTER_VISION_MODEL",
+            "anthropic/claude-sonnet-4.6"
+          ),
+          max_tokens: 1200,
+          temperature: 0.1,
+          messages: [
+            { role: "system", content: FRAME_SYSTEM },
+            { role: "user", content },
+          ],
+        });
+        const text = response.choices[0]?.message?.content ?? "";
+        const parsed = parseJsonSafe<{ risks?: VideoFrameRisk[] }>(text);
+        return normalizeAndFilterRisks(parsed?.risks ?? []);
+      }
+
       const content: Anthropic.Messages.MessageParam["content"] = [];
       for (const frame of frames) {
         content.push({

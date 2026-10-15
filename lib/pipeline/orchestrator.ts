@@ -1,10 +1,12 @@
 import {
   callGPTMiniDetailed,
+  callGPTSmartMiniDetailed,
   callGPTDetailed,
 } from "../ai/openai";
 import { callClaudeDetailed } from "../ai/anthropic";
 import { callSonarDetailed } from "../ai/perplexity";
 import { hashPrompt } from "../ai/shared";
+import { searchDocumentsForClaims, formatSearchResults } from "./document-search";
 import { searchDockets } from "../ai/courtlistener";
 import { PARSER_SYSTEM, buildParserPrompt } from "../prompts/parser";
 import { LEGAL_SYSTEM, buildLegalPrompt } from "../prompts/legal-review";
@@ -465,6 +467,18 @@ async function runFactCheckStage(args: {
 
   emit({ stage: 3, name: "Case Research + Fact Check", status: "running" });
 
+  // RAG: search uploaded documents for relevant passages per claim
+  let documentSearchResults = "";
+  if (metadata.documentFacts && metadata.documentFacts.length > 0) {
+    try {
+      const matches = await searchDocumentsForClaims(candidateClaims, metadata.documentFacts);
+      documentSearchResults = formatSearchResults(matches);
+      console.log(`[fact-check] Document search: ${matches.filter(m => m.passages.length > 0).length}/${matches.length} claims matched`);
+    } catch (err) {
+      console.warn("[fact-check] Document search failed, continuing without:", err instanceof Error ? err.message : err);
+    }
+  }
+
   const initialPrompt = buildFactCheckPrompt({
     script,
     parsed,
@@ -472,6 +486,7 @@ async function runFactCheckStage(args: {
     research,
     documentFacts: metadata.documentFacts,
     candidateClaims,
+    documentSearchResults,
   });
   const initialPromptHash = hashPrompt(FACT_CHECK_SYSTEM, initialPrompt);
   const factCheckStart = Date.now();
@@ -616,7 +631,7 @@ export async function runPipeline(
       const parserPrompt = buildParserPrompt(script);
       const promptHash = hashPrompt(PARSER_SYSTEM, parserPrompt);
       const startedAt = Date.now();
-      const parseResult = await callGPTMiniDetailed(PARSER_SYSTEM, parserPrompt);
+      const parseResult = await callGPTSmartMiniDetailed(PARSER_SYSTEM, parserPrompt);
       parsed = normalizeParsedScript(
         await parseJsonWithRepair<ParsedScript>(parseResult.text)
       );

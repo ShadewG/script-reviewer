@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 export const SCRIPT_REVIEWER_APP_ID = "script-reviewer";
 export const PORTAL_SESSION_COOKIE = "script_shield_portal_session";
 export const PORTAL_SESSION_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
-const PORTAL_BASE_URL_FALLBACK = "https://portal-production-fa69.up.railway.app";
+const PORTAL_BASE_URL_FALLBACK = "https://portal.insanity.team";
 
 type PortalTokenPayload = JWTPayload & {
   portalUserId?: string;

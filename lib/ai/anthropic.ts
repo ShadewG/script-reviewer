@@ -1,6 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type OpenAI from "openai";
 import type { AITextResult } from "./shared";
 import { withModelRetry } from "./shared";
+import {
+  callOpenRouterDetailed,
+  isOpenRouterConfigured,
+  openRouterModel,
+  streamOpenRouterMessages,
+} from "./openrouter";
 
 let _anthropic: Anthropic | null = null;
 function getAnthropic(): Anthropic {
@@ -20,6 +27,15 @@ export async function callClaudeDetailed(
   systemPrompt: string,
   userPrompt: string
 ): Promise<AITextResult> {
+  if (isOpenRouterConfigured()) {
+    return callOpenRouterDetailed(
+      openRouterModel("OPENROUTER_CLAUDE_MODEL", "anthropic/claude-opus-4.6"),
+      systemPrompt,
+      userPrompt,
+      { temperature: 0.2, maxTokens: 16000 }
+    );
+  }
+
   return withModelRetry(async () => {
     const stream = getAnthropic().messages.stream({
       model: "claude-opus-4-6",
@@ -39,4 +55,48 @@ export async function callClaudeDetailed(
       },
     };
   });
+}
+
+export async function* streamClaudeMessages(
+  systemPrompt: string,
+  messages: Array<{ role: "user" | "assistant"; content: string }>,
+  opts?: {
+    maxTokens?: number;
+    temperature?: number;
+    model?: string;
+  }
+): AsyncGenerator<string> {
+  if (isOpenRouterConfigured()) {
+    const openRouterMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] =
+      messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+
+    yield* streamOpenRouterMessages(
+      opts?.model ||
+        openRouterModel("OPENROUTER_CLAUDE_CHAT_MODEL", "anthropic/claude-sonnet-4.6"),
+      systemPrompt,
+      openRouterMessages,
+      { maxTokens: opts?.maxTokens ?? 4096, temperature: opts?.temperature ?? 0.2 }
+    );
+    return;
+  }
+
+  const stream = getAnthropic().messages.stream({
+    model: opts?.model || "claude-sonnet-4-6",
+    max_tokens: opts?.maxTokens ?? 4096,
+    system: systemPrompt,
+    messages,
+    temperature: opts?.temperature ?? 0.2,
+  });
+
+  for await (const event of stream) {
+    if (
+      event.type === "content_block_delta" &&
+      event.delta.type === "text_delta"
+    ) {
+      yield event.delta.text;
+    }
+  }
 }

@@ -40,4 +40,5 @@ export interface DocumentFacts {
   quotes: ExtractedQuote[];
   verifiableFacts: VerifiableFact[];
   rawTextPreview?: string | null;
+  rawText?: string | null;
 }

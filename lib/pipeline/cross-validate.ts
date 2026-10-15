@@ -53,9 +53,45 @@ function tokenOverlap(a: string, b: string): number {
   return overlap / Math.min(tokensA.size, tokensB.size);
 }
 
+const NAME_STOPWORDS = new Set([
+  "and", "the", "van", "von", "der", "del", "des", "mr", "mrs", "ms", "dr", "jr", "sr",
+]);
+
+// "Don Vernon / Donald Van Ness", "Ashley; Cady Landrum", "Krystal and Don"
+// -> one token list per named person.
+function personEntries(person: string): string[][] {
+  return person
+    .toLowerCase()
+    .split(/\s*(?:\/|;|,|&|\band\b)\s*/)
+    .map((entry) =>
+      entry
+        .split(/[^a-z']+/)
+        .map((t) => t.replace(/'s$/, "").replace(/'/g, ""))
+        .filter((t) => t.length >= 2 && !NAME_STOPWORDS.has(t))
+    )
+    .filter((tokens) => tokens.length > 0);
+}
+
+function entriesMatch(a: string[], b: string[]): boolean {
+  // A bare single name ("John", "Hannon") matches any part of the other name.
+  if (a.length === 1) return b.includes(a[0]);
+  if (b.length === 1) return a.includes(b[0]);
+  // Full names must share a first name: relatives often share a surname
+  // (Manuel Lopez vs Moises Castillo-Lopez).
+  return a[0] === b[0];
+}
+
+// Models name people differently ("John" vs "John Hannon" vs
+// "Don Vernon / Donald Van Ness"), so exact string equality misses real agreement.
+function personsMatch(a: string, b: string): boolean {
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  const entriesB = personEntries(b);
+  return personEntries(a).some((ea) => entriesB.some((eb) => entriesMatch(ea, eb)));
+}
+
 function flagsMatch(a: LegalFlag, b: LegalFlag): boolean {
-  // Same person (case-insensitive)
-  if (a.person.toLowerCase() !== b.person.toLowerCase()) return false;
+  // Same person (shared name token)
+  if (!personsMatch(a.person, b.person)) return false;
   // Same or adjacent risk type
   const adjacent: Record<string, string[]> = {
     defamation: ["defamation", "false_light"],

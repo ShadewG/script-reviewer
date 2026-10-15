@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import type { SynthesisReport, LegalFlag, PolicyFlag } from "@/lib/pipeline/types";
 import type { DocumentFacts } from "@/lib/documents/types";
 import AnnotatedScriptView from "./components/AnnotatedScriptView";
+import ChatPanel from "./components/ChatPanel";
 import type { VideoFrameFinding, VideoFrameRisk } from "@/lib/pipeline/types";
 import { YT_POLICIES } from "@/lib/policies/youtube-policies";
 import { collapseVideoRisks, normalizeVideoRiskText } from "@/lib/video/risk-family";
@@ -658,7 +659,153 @@ function renderWithGlossary(text: string): React.ReactNode {
   return parts;
 }
 
-type TabKey = "overview" | "entities" | "video" | "script" | "legal" | "youtube" | "research" | "diagnostics" | "raw";
+type TabKey = "overview" | "entities" | "video" | "script" | "legal" | "youtube" | "research" | "documents" | "chat" | "diagnostics" | "raw";
+
+/* ── Editable Critical/Recommended Edit Card ── */
+function CriticalEditCard({ edit, moment, scriptText, state, caseStatus, hasMinors, borderColor }: {
+  edit: { line?: number; original: string; suggested: string; reason: string };
+  moment?: { thumbnailDataUrl?: string; timecode?: string } | null;
+  scriptText: string;
+  state: string;
+  caseStatus: string;
+  hasMinors: boolean;
+  borderColor: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [newText, setNewText] = useState(edit.suggested);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [result, setResult] = useState<{
+    verdict: string;
+    summary: string;
+    legalFlags: Array<{ severity: string; reasoning: string }>;
+    policyFlags: Array<{ severity: string; reasoning: string }>;
+  } | null>(null);
+
+  const testLine = async () => {
+    setAnalyzing(true);
+    setResult(null);
+    try {
+      const res = await fetch("/api/analyze-line", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scriptText,
+          lineNumber: edit.line ?? 1,
+          newText,
+          state,
+          caseStatus,
+          hasMinors,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setResult(data);
+    } catch {
+      setResult({ verdict: "error", summary: "Analysis failed. Try again.", legalFlags: [], policyFlags: [] });
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const verdictColor = (v: string) =>
+    v === "clear" ? "var(--green)" : v === "caution" ? "var(--yellow)" : "var(--red)";
+
+  return (
+    <div className="border-l-2 bg-[var(--bg-surface)] p-4" style={{ borderColor }}>
+      <div className="text-sm text-[var(--text-bright)] mb-2 font-medium">
+        {edit.line ? `Line ${edit.line} — ` : ""}{edit.reason}
+      </div>
+      {moment?.thumbnailDataUrl && (
+        <div className="mb-3">
+          <img
+            src={moment.thumbnailDataUrl}
+            alt={`Related frame at ${moment.timecode}`}
+            className="max-w-[420px] w-full border border-[var(--border)]"
+          />
+          <div className="text-[10px] text-[var(--text-dim)] mt-1">Related video frame: {moment.timecode}</div>
+        </div>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>
+          <div className="text-[10px] uppercase tracking-wider mb-1 font-bold" style={{ color: borderColor }}>
+            {borderColor === "var(--red)" ? "Remove" : "Original"}
+          </div>
+          <div className="text-sm text-[var(--text)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--border)]">
+            {smartExcerpt(edit.original, 300, edit.line)}
+          </div>
+        </div>
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--green)] font-bold">
+              {borderColor === "var(--red)" ? "Replace With" : "Suggested"}
+            </div>
+            {!editing && (
+              <button
+                onClick={() => setEditing(true)}
+                className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-elevated)]"
+              >
+                Edit
+              </button>
+            )}
+          </div>
+          {editing ? (
+            <div>
+              <textarea
+                value={newText}
+                onChange={(e) => { setNewText(e.target.value); setResult(null); }}
+                rows={3}
+                className="w-full text-sm text-[var(--green)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--green)] border-opacity-30 resize-y mb-2"
+                style={{ fontFamily: "inherit" }}
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={testLine}
+                  disabled={analyzing}
+                  className="text-[10px] uppercase tracking-wider px-3 py-1 border border-[var(--border)] hover:bg-[var(--bg-elevated)] disabled:opacity-30"
+                >
+                  {analyzing ? "Testing..." : "Test Line"}
+                </button>
+                <button
+                  onClick={() => { setNewText(edit.suggested); setResult(null); }}
+                  className="text-[10px] uppercase tracking-wider px-3 py-1 text-[var(--text-dim)] hover:text-[var(--text)]"
+                >
+                  Reset
+                </button>
+                <button
+                  onClick={() => { setEditing(false); setResult(null); }}
+                  className="text-[10px] uppercase tracking-wider px-3 py-1 text-[var(--text-dim)] hover:text-[var(--text)]"
+                >
+                  Close
+                </button>
+              </div>
+              {result && (
+                <div className="mt-2 border-t border-[var(--border)] pt-2">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="w-2 h-2" style={{ background: verdictColor(result.verdict) }} />
+                    <span className="text-xs uppercase font-bold" style={{ color: verdictColor(result.verdict) }}>
+                      {result.verdict}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[var(--text-dim)]">{result.summary}</p>
+                  {result.legalFlags.map((f, j) => (
+                    <div key={`l${j}`} className="text-[10px] text-[var(--red)] mt-1">Legal: {f.reasoning}</div>
+                  ))}
+                  {result.policyFlags.map((f, j) => (
+                    <div key={`p${j}`} className="text-[10px] text-[var(--yellow)] mt-1">Policy: {f.reasoning}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-sm text-[var(--green)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--green)] border-opacity-30">
+              {smartExcerpt(newText, 300, edit.line)}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function ResultsContent() {
   const searchParams = useSearchParams();
@@ -676,6 +823,36 @@ function ResultsContent() {
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const [dismissingKey, setDismissingKey] = useState<string | null>(null);
+  const [factCheckKey, setFactCheckKey] = useState<string | null>(null);
+  const [factCheckText, setFactCheckText] = useState("");
+  const [factCheckLoading, setFactCheckLoading] = useState(false);
+  const [factCheckResult, setFactCheckResult] = useState<{
+    originalSeverity: string; newSeverity: string; changed: boolean; reasoning: string; recommendation: string;
+  } | null>(null);
+  const handleFactCheck = useCallback(async (flag: LegalFlag | PolicyFlag, flagType: "legal" | "policy") => {
+    if (!factCheckText.trim()) return;
+    setFactCheckLoading(true);
+    setFactCheckResult(null);
+    try {
+      const scriptLines = data?.scriptText?.split("\n") ?? [];
+      const scriptLine = flag.line ? scriptLines[flag.line - 1] : undefined;
+      const res = await fetch("/api/recheck-flag", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          flag, flagType, additionalContext: factCheckText,
+          scriptLine, state: data?.caseState, caseStatus: data?.caseStatus,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error);
+      setFactCheckResult(result);
+    } catch {
+      setFactCheckResult({ originalSeverity: flag.severity, newSeverity: flag.severity, changed: false, reasoning: "Fact-check failed. Try again.", recommendation: "" });
+    } finally {
+      setFactCheckLoading(false);
+    }
+  }, [factCheckText, data?.scriptText, data?.caseState, data?.caseStatus]);
   const [showDisclaimers, setShowDisclaimers] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [expandedRisk, setExpandedRisk] = useState<string | null>(null);
@@ -943,6 +1120,36 @@ function ResultsContent() {
   const displayVerdict = adjustedScore?.verdict ?? report?.verdict ?? "borderline";
   const hasScoreAdjustment = adjustedScore != null && adjustedScore.riskScore !== adjustedScore.originalRiskScore;
 
+  /* Derive riskDashboard dynamically from non-dismissed flags */
+  const activeDashboard = useMemo(() => {
+    if (!report?.riskDashboard) return null;
+    const activeLegal = allLegalFlags.filter(f => !isDismissed(flagKey("legal", f.line, f.text)));
+    const activePolicy = allPolicyFlags.filter(f => !isDismissed(flagKey("policy", f.line, f.text)));
+    if (activeLegal.length === rawLegalFlags.length && activePolicy.length === rawPolicyFlags.length) {
+      return report.riskDashboard; // nothing dismissed, use original
+    }
+    const hasSevereLegal = activeLegal.some(f => f.severity === "severe");
+    const hasHighLegal = activeLegal.some(f => f.severity === "high");
+    const privacyLegal = activeLegal.filter(f => f.riskType === "privacy" || f.riskType === "false_light" || f.riskType === "appropriation");
+    const communityFlags = activePolicy.filter(f => f.category === "community_guidelines");
+    const ageFlags = activePolicy.filter(f => f.category === "age_restriction");
+    const monetizationFlags = activePolicy.filter(f => f.category === "monetization" || f.category === "age_restriction" || f.category === "metadata");
+    const legalLevel = activeLegal.length === 0 ? "low" : hasSevereLegal ? "high" : hasHighLegal ? "high" : "medium";
+    const privacyLevel = privacyLegal.length === 0 ? "low" : privacyLegal.some(f => f.severity === "severe" || f.severity === "high") ? "high" : "medium";
+    const communityLevel = communityFlags.length === 0 ? "low" : communityFlags.some(f => f.severity === "severe" || f.severity === "high") ? "high" : "medium";
+    const ageLevel = ageFlags.length === 0 ? "low" : ageFlags.some(f => f.severity === "severe" || f.severity === "high") ? "high" : "medium";
+    let monetization: "full_ads" | "limited_ads" | "no_ads" = "full_ads";
+    if (monetizationFlags.some(f => f.impact === "no_ads" || f.impact === "removal_risk")) monetization = "no_ads";
+    else if (monetizationFlags.some(f => f.impact === "limited_ads" || f.impact === "age_restricted")) monetization = "limited_ads";
+    return {
+      communityGuidelines: communityLevel as "low" | "medium" | "high",
+      ageRestriction: ageLevel as "low" | "medium" | "high",
+      monetization,
+      privacy: privacyLevel as "low" | "medium" | "high",
+      legal: legalLevel as "low" | "medium" | "high",
+    };
+  }, [report?.riskDashboard, allLegalFlags, allPolicyFlags, rawLegalFlags.length, rawPolicyFlags.length, isDismissed]);
+
   if (!id) return <div className="p-8 text-[var(--text-dim)]">No review ID</div>;
   if (loading) return <LoadingSkeleton />;
   if (!data) return <div className="p-8 text-[var(--red)]">Review not found</div>;
@@ -1200,32 +1407,32 @@ function ResultsContent() {
       )}
 
       {/* Risk Dashboard */}
-      {report?.riskDashboard && (() => {
-        const allLegal = data.legalFlags ?? report.legalFlags ?? [];
-        const allPolicy = data.youtubeFlags ?? report.policyFlags ?? [];
+      {activeDashboard && (() => {
+        const activeLegal = allLegalFlags.filter(f => !isDismissed(flagKey("legal", f.line, f.text)));
+        const activePolicy = allPolicyFlags.filter(f => !isDismissed(flagKey("policy", f.line, f.text)));
         const riskFlagMap: Record<string, Array<{ type: string; severity: string; text: string; reasoning: string }>> = {
-          communityGuidelines: allPolicy
+          communityGuidelines: activePolicy
             .filter(f => f.category === "community_guidelines")
             .map(f => ({ type: "policy", severity: f.severity, text: f.text, reasoning: f.reasoning })),
-          ageRestriction: allPolicy
+          ageRestriction: activePolicy
             .filter(f => f.category === "age_restriction")
             .map(f => ({ type: "policy", severity: f.severity, text: f.text, reasoning: f.reasoning })),
-          monetization: allPolicy
+          monetization: activePolicy
             .filter(f => f.category === "monetization" || f.impact === "limited_ads" || f.impact === "no_ads")
             .map(f => ({ type: "policy", severity: f.severity, text: f.text, reasoning: f.reasoning })),
           privacy: [
-            ...allLegal.filter(f => f.riskType === "privacy" || f.riskType === "false_light" || f.riskType === "appropriation")
+            ...activeLegal.filter(f => f.riskType === "privacy" || f.riskType === "false_light" || f.riskType === "appropriation")
               .map(f => ({ type: "legal", severity: f.severity, text: f.text, reasoning: f.reasoning })),
-            ...allPolicy.filter(f => f.category === "community_guidelines" && f.policyName.toLowerCase().includes("privacy"))
+            ...activePolicy.filter(f => f.category === "community_guidelines" && f.policyName.toLowerCase().includes("privacy"))
               .map(f => ({ type: "policy", severity: f.severity, text: f.text, reasoning: f.reasoning })),
           ],
-          legal: allLegal
+          legal: activeLegal
             .map(f => ({ type: "legal", severity: f.severity, text: f.text, reasoning: f.reasoning })),
         };
         return (
           <div className="mb-6">
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-              {Object.entries(report.riskDashboard).map(([key, val]) => {
+              {Object.entries(activeDashboard).map(([key, val]) => {
                 const flags = riskFlagMap[key] ?? [];
                 const isExpanded = expandedRisk === key;
                 return (
@@ -1280,7 +1487,7 @@ function ResultsContent() {
       {/* Tabs + Severity Filter — sticky container */}
       <div className="sticky top-0 z-20 bg-[var(--bg)]" data-no-print>
       <div data-tour="tabs" className="flex gap-0 border-b border-[var(--border)] mb-0 overflow-x-auto">
-        {(["overview", "entities", "video", "script", "legal", "youtube", "research", "diagnostics", "raw"] as const).map((tab) => {
+        {(["overview", "entities", "video", "script", "legal", "youtube", "research", "documents", "chat", "diagnostics", "raw"] as const).map((tab) => {
           const count = tabCounts[tab];
           return (
             <button
@@ -1415,35 +1622,16 @@ function ResultsContent() {
                     </div>
                     <div className="space-y-2">
                       {criticalEditsWithMoments.map(({ edit, moment }, i) => (
-                        <div key={i} className="border-l-2 border-[var(--red)] bg-[var(--bg-surface)] p-4">
-                          <div className="text-sm text-[var(--text-bright)] mb-2 font-medium">
-                            {edit.line ? `Line ${edit.line} — ` : ""}{edit.reason}
-                          </div>
-                          {moment?.thumbnailDataUrl && (
-                            <div className="mb-3">
-                              <img
-                                src={moment.thumbnailDataUrl}
-                                alt={`Related frame at ${moment.timecode}`}
-                                className="max-w-[420px] w-full border border-[var(--border)]"
-                              />
-                              <div className="text-[10px] text-[var(--text-dim)] mt-1">Related video frame: {moment.timecode}</div>
-                            </div>
-                          )}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wider text-[var(--red)] mb-1 font-bold">Remove</div>
-                              <div className="text-sm text-[var(--text)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--border)]">
-                                {smartExcerpt(edit.original, 300, edit.line)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wider text-[var(--green)] mb-1 font-bold">Replace With</div>
-                              <div className="text-sm text-[var(--green)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--green)] border-opacity-30">
-                                {smartExcerpt(edit.suggested, 300, edit.line)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
+                        <CriticalEditCard
+                          key={i}
+                          edit={edit}
+                          moment={moment}
+                          scriptText={data.scriptText}
+                          state={data.caseState}
+                          caseStatus={data.caseStatus}
+                          hasMinors={data.hasMinors}
+                          borderColor="var(--red)"
+                        />
                       ))}
                     </div>
                   </section>
@@ -1462,35 +1650,16 @@ function ResultsContent() {
                     </div>
                     <div className="space-y-2">
                       {recommendedEditsWithMoments.map(({ edit, moment }, i) => (
-                        <div key={i} className="border-l-2 border-[var(--yellow)] bg-[var(--bg-surface)] p-4">
-                          <div className="text-sm text-[var(--text-bright)] mb-2 font-medium">
-                            {edit.line ? `Line ${edit.line} — ` : ""}{edit.reason}
-                          </div>
-                          {moment?.thumbnailDataUrl && (
-                            <div className="mb-3">
-                              <img
-                                src={moment.thumbnailDataUrl}
-                                alt={`Related frame at ${moment.timecode}`}
-                                className="max-w-[420px] w-full border border-[var(--border)]"
-                              />
-                              <div className="text-[10px] text-[var(--text-dim)] mt-1">Related video frame: {moment.timecode}</div>
-                            </div>
-                          )}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mb-1">Original</div>
-                              <div className="text-sm text-[var(--text)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--border)]">
-                                {smartExcerpt(edit.original, 300, edit.line)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wider text-[var(--green)] mb-1">Suggested</div>
-                              <div className="text-sm text-[var(--green)] leading-relaxed bg-[var(--bg)] p-3 border border-[var(--border)]">
-                                {smartExcerpt(edit.suggested, 300, edit.line)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
+                        <CriticalEditCard
+                          key={i}
+                          edit={edit}
+                          moment={moment}
+                          scriptText={data.scriptText}
+                          state={data.caseState}
+                          caseStatus={data.caseStatus}
+                          hasMinors={data.hasMinors}
+                          borderColor="var(--yellow)"
+                        />
                       ))}
                     </div>
                   </section>
@@ -1961,6 +2130,16 @@ function ResultsContent() {
                       dismiss(fk, "Already addressed");
                     }
                   }
+                }
+                // Refetch review data so overview/tabs reflect the edit
+                // Delay slightly to let the PATCH save complete first
+                if (id) {
+                  setTimeout(() => {
+                    fetch(`/api/reviews/${id}`)
+                      .then((r) => r.ok ? r.json() : null)
+                      .then((d) => { if (d) setData(d); })
+                      .catch(() => {});
+                  }, 800);
                 }
               }}
             />
@@ -2591,14 +2770,75 @@ function ResultsContent() {
                           </button>
                         </div>
                       ) : (
-                        <button
-                          onClick={() => setDismissingKey(fKey)}
-                          className="text-[10px] uppercase tracking-wider px-2 py-1 border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-elevated)] transition-colors"
-                        >
-                          Dismiss
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setDismissingKey(fKey)}
+                            className="text-[10px] uppercase tracking-wider px-2 py-1 border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-elevated)] transition-colors"
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            onClick={() => { setFactCheckKey(factCheckKey === fKey ? null : fKey); setFactCheckText(""); setFactCheckResult(null); }}
+                            className="text-[10px] uppercase tracking-wider px-2 py-1 border border-[var(--border)] text-[var(--text-dim)] hover:text-[var(--text)] hover:bg-[var(--bg-elevated)] transition-colors"
+                          >
+                            Fact-Check
+                          </button>
+                        </div>
                       )}
                     </div>
+                    {/* Fact-Check panel */}
+                    {factCheckKey === fKey && (
+                      <div className="mt-2 pt-2 border-t border-[var(--border)]" data-no-print>
+                        <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mb-1.5">
+                          Provide evidence to re-evaluate this flag
+                        </div>
+                        <textarea
+                          value={factCheckText}
+                          onChange={(e) => setFactCheckText(e.target.value)}
+                          placeholder="e.g., 'Police report p.3 confirms Cassandra was located in Mississippi after fleeing. Arrest warrant issued March 2024.'"
+                          rows={3}
+                          className="w-full text-xs mb-2 resize-y bg-[var(--bg)] border border-[var(--border)] p-2"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleFactCheck(flag, "legal")}
+                            disabled={factCheckLoading || !factCheckText.trim()}
+                            className="text-[10px] uppercase tracking-wider px-3 py-1 border border-[var(--green)] text-[var(--green)] hover:bg-[var(--green)] hover:text-[var(--bg)] disabled:opacity-30 transition-colors"
+                          >
+                            {factCheckLoading ? "Checking..." : "Re-evaluate"}
+                          </button>
+                          <button
+                            onClick={() => { setFactCheckKey(null); setFactCheckResult(null); }}
+                            className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {factCheckResult && (
+                          <div className="mt-2 border border-[var(--border)] bg-[var(--bg)] p-3">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] uppercase font-bold" style={{
+                                color: factCheckResult.changed ? "var(--green)" : "var(--text-dim)"
+                              }}>
+                                {factCheckResult.changed ? `Severity: ${factCheckResult.originalSeverity} → ${factCheckResult.newSeverity}` : "No change"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--text)] mb-1">{factCheckResult.reasoning}</p>
+                            {factCheckResult.recommendation && (
+                              <p className="text-[10px] text-[var(--green)]">{factCheckResult.recommendation}</p>
+                            )}
+                            {factCheckResult.changed && factCheckResult.newSeverity === "low" && (
+                              <button
+                                onClick={() => { dismiss(fKey, "Verified by evidence"); setFactCheckKey(null); setFactCheckResult(null); }}
+                                className="text-[10px] uppercase tracking-wider mt-2 px-3 py-1 border border-[var(--green)] text-[var(--green)] hover:bg-[var(--green)] hover:text-[var(--bg)] transition-colors"
+                              >
+                                Dismiss (verified)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -2789,15 +3029,77 @@ function ResultsContent() {
                           </button>
                         </div>
                       ) : (
-                        <button
-                          onClick={() => setDismissingKey(fKey)}
-                          className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)] underline"
-                          style={{ textDecoration: "underline" }}
-                        >
-                          Dismiss
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setDismissingKey(fKey)}
+                            className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)] underline"
+                            style={{ textDecoration: "underline" }}
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            onClick={() => { setFactCheckKey(factCheckKey === fKey ? null : fKey); setFactCheckText(""); setFactCheckResult(null); }}
+                            className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)] underline"
+                            style={{ textDecoration: "underline" }}
+                          >
+                            Fact-Check
+                          </button>
+                        </div>
                       )}
                     </div>
+                    {/* Fact-Check panel */}
+                    {factCheckKey === fKey && (
+                      <div className="mt-2 pt-2 border-t border-[var(--border)]" data-no-print>
+                        <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)] mb-1.5">
+                          Provide evidence to re-evaluate this flag
+                        </div>
+                        <textarea
+                          value={factCheckText}
+                          onChange={(e) => setFactCheckText(e.target.value)}
+                          placeholder="e.g., 'Police report confirms this fact. See page 3 of uploaded documents.'"
+                          rows={3}
+                          className="w-full text-xs mb-2 resize-y bg-[var(--bg)] border border-[var(--border)] p-2"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleFactCheck(flag, "policy")}
+                            disabled={factCheckLoading || !factCheckText.trim()}
+                            className="text-[10px] uppercase tracking-wider px-3 py-1 border border-[var(--green)] text-[var(--green)] hover:bg-[var(--green)] hover:text-[var(--bg)] disabled:opacity-30 transition-colors"
+                          >
+                            {factCheckLoading ? "Checking..." : "Re-evaluate"}
+                          </button>
+                          <button
+                            onClick={() => { setFactCheckKey(null); setFactCheckResult(null); }}
+                            className="text-[10px] text-[var(--text-dim)] hover:text-[var(--text)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {factCheckResult && (
+                          <div className="mt-2 border border-[var(--border)] bg-[var(--bg)] p-3">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-[10px] uppercase font-bold" style={{
+                                color: factCheckResult.changed ? "var(--green)" : "var(--text-dim)"
+                              }}>
+                                {factCheckResult.changed ? `Severity: ${factCheckResult.originalSeverity} → ${factCheckResult.newSeverity}` : "No change"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--text)] mb-1">{factCheckResult.reasoning}</p>
+                            {factCheckResult.recommendation && (
+                              <p className="text-[10px] text-[var(--green)]">{factCheckResult.recommendation}</p>
+                            )}
+                            {factCheckResult.changed && factCheckResult.newSeverity === "low" && (
+                              <button
+                                onClick={() => { dismiss(fKey, "Verified by evidence"); setFactCheckKey(null); setFactCheckResult(null); }}
+                                className="text-[10px] uppercase tracking-wider mt-2 px-3 py-1 border border-[var(--green)] text-[var(--green)] hover:bg-[var(--green)] hover:text-[var(--bg)] transition-colors"
+                              >
+                                Dismiss (verified)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -2972,6 +3274,67 @@ function ResultsContent() {
               </div>
             )}
           </div>
+        )}
+
+        {/* Documents Tab — raw OCR text */}
+        {activeTab === "documents" && (
+          <div className="space-y-4">
+            {data.supplementalDocs && data.supplementalDocs.length > 0 ? (
+              (data.supplementalDocs as DocumentFacts[]).map((doc: DocumentFacts, i: number) => {
+                const rawText = doc.rawText || doc.rawTextPreview || "";
+                return (
+                  <div key={i} className="border border-[var(--border)] bg-[var(--bg-surface)]">
+                    <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm text-[var(--text-bright)] font-bold">{doc.fileName}</h3>
+                        <span className="text-[10px] text-[var(--text-dim)] uppercase">{doc.docType} — {rawText.length.toLocaleString()} chars</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-[var(--text-dim)]">{doc.verifiableFacts?.length ?? 0} facts extracted</span>
+                      </div>
+                    </div>
+                    {doc.summary && (
+                      <div className="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg)]">
+                        <div className="text-[10px] uppercase text-[var(--text-dim)] mb-1">Summary</div>
+                        <p className="text-xs text-[var(--text)]">{doc.summary}</p>
+                      </div>
+                    )}
+                    {rawText ? (
+                      <div className="p-4 max-h-[500px] overflow-y-auto">
+                        <div className="text-[10px] uppercase text-[var(--text-dim)] mb-2">Full Text (OCR)</div>
+                        <pre className="text-xs text-[var(--text)] whitespace-pre-wrap font-mono leading-relaxed">{rawText}</pre>
+                      </div>
+                    ) : (
+                      <div className="p-4 text-xs text-[var(--text-dim)]">
+                        No raw text available. This document was uploaded before full text storage was enabled. Re-upload to capture OCR text.
+                      </div>
+                    )}
+                    {doc.quotes && doc.quotes.length > 0 && (
+                      <div className="px-4 py-3 border-t border-[var(--border)]">
+                        <div className="text-[10px] uppercase text-[var(--text-dim)] mb-2">Key Quotes</div>
+                        <div className="space-y-1">
+                          {doc.quotes.map((q, j) => (
+                            <div key={j} className="text-xs text-[var(--green)] border-l-2 border-[var(--green)] pl-2">
+                              &quot;{q.text}&quot; — {q.speaker} {q.page ? `(p.${q.page})` : ""}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="border border-[var(--border)] bg-[var(--bg-surface)] p-8 text-center">
+                <p className="text-xs text-[var(--text-dim)]">No documents uploaded for this review.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Chat Tab */}
+        {activeTab === "chat" && (
+          <ChatPanel reviewId={id ?? ""} />
         )}
 
         {/* Diagnostics Tab */}

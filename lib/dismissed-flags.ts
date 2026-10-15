@@ -7,13 +7,15 @@ export type DismissReason =
   | "Accepted risk"
   | "Already addressed"
   | "False positive"
-  | "Cleared by counsel";
+  | "Cleared by counsel"
+  | "Verified by evidence";
 
 export const DISMISS_REASONS: DismissReason[] = [
   "Accepted risk",
   "Already addressed",
   "False positive",
   "Cleared by counsel",
+  "Verified by evidence",
 ];
 
 export interface DismissedEntry {
