@@ -4,6 +4,7 @@ import {
   PORTAL_SESSION_COOKIE,
   readPortalSession,
 } from "@/lib/auth/portal";
+import { signInEnded } from "@/lib/auth/ended";
 
 const PUBLIC_PATHS = new Set(["/auth/portal", "/favicon.ico"]);
 
@@ -23,7 +24,14 @@ export async function middleware(req: NextRequest) {
 
   const session = await readPortalSession(req.cookies.get(PORTAL_SESSION_COOKIE)?.value);
   if (session) {
-    return NextResponse.next();
+    try {
+      if (!(await signInEnded(session.portalUserId, session.iat))) return NextResponse.next();
+    } catch {
+      return new NextResponse("Your sign-in could not be checked just now. Try again in a minute.", {
+        status: 503,
+        headers: { "Retry-After": "30", "Cache-Control": "no-store" },
+      });
+    }
   }
 
   const redirectUrl = buildPortalRedirectUrl(req);
