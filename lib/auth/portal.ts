@@ -83,13 +83,15 @@ function coercePortalPayload(payload: PortalTokenPayload): Omit<PortalSession, "
 }
 
 export async function verifyPortalHandoffToken(token: string) {
-  const { payload } = await jwtVerify<PortalTokenPayload>(token, getPortalSecret(), {
+  const { payload } = await jwtVerify<PortalTokenPayload & { kind?: string }>(token, getPortalSecret(), {
     algorithms: ["HS256"],
   });
+  // our own session cookie is signed with the same key: it must never work as a hand-off link
+  if (payload.kind !== undefined) throw new Error("Not a hand-off token");
   return coercePortalPayload(payload);
 }
 
-export async function signPortalSession(session: Omit<PortalSession, "kind" | "iat" | "exp">) {
+export async function signPortalSession(session: Omit<PortalSession, "kind" | "exp">) {
   return new SignJWT({
     kind: "script-reviewer-session",
     portalUserId: session.portalUserId,
@@ -102,8 +104,9 @@ export async function signPortalSession(session: Omit<PortalSession, "kind" | "i
     appUserId: session.appUserId,
   })
     .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime(`${PORTAL_SESSION_MAX_AGE_SECONDS}s`)
+    // the hand-off's own time, so a sign-in ended while this runs stays ended
+    .setIssuedAt(session.iat)
+    .setExpirationTime(Math.floor(Date.now() / 1000) + PORTAL_SESSION_MAX_AGE_SECONDS)
     .sign(getPortalSecret());
 }
 

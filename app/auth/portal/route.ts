@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   try {
     const handoff = await verifyPortalHandoffToken(portalToken);
     // a link made before the sign-in was ended must not start a new one
-    if (await signInEnded(handoff.portalUserId, handoff.iat)) throw new Error("sign-in ended");
+    if (await signInEnded(handoff.portalUserId, handoff.iat, { live: true })) throw new Error("sign-in ended");
     const sessionToken = await signPortalSession(handoff);
     const response = NextResponse.redirect(new URL(nextPath, origin));
     response.cookies.set({
