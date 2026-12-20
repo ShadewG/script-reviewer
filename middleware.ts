@@ -6,7 +6,7 @@ import {
 } from "@/lib/auth/portal";
 import { signInEnded } from "@/lib/auth/ended";
 
-const PUBLIC_PATHS = new Set(["/auth/portal", "/favicon.ico"]);
+const PUBLIC_PATHS = new Set(["/auth/portal", "/favicon.ico", "/api/desk-list"]);
 
 function isPublicPath(pathname: string) {
   if (PUBLIC_PATHS.has(pathname)) return true;
