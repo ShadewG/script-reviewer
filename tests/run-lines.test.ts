@@ -17,7 +17,7 @@ test("a line never holds two segments and every line has one", () => {
   assert.ok(segments[1].lines[1] > segments[1].lines[0], "the long one is split");
 });
 test("exact words are found, also with other quote marks, and come back as they stand in the script", () => {
-  assert.deepEqual(placeFlag(script, segments, { line: 1, text: '"He "killed" her, police say."' }), { segmentId: "a", quote: "He “killed” her, police say.", start_s: 0, end_s: 4 });
+  assert.deepEqual(placeFlag(script, segments, { line: 1, text: '"He "killed" her, police say."' }), { segmentId: "a", quote: "He “killed” her, police say.", segmentText: "Daniel walked in. He “killed” her, police say.", start_s: 0, end_s: 4 });
 });
 test("a wrong line number still lands on the right segment", () => {
   assert.equal(placeFlag(script, segments, { line: 1, text: "He is a murderer." }).segmentId, "long");
@@ -27,7 +27,7 @@ test("words that are not there give the line's segment and no quote", () => {
   assert.equal(p.segmentId, "c"); assert.equal(p.quote, null);
 });
 test("nothing to point at gives no segment", () => {
-  assert.deepEqual(placeFlag(script, segments, { text: "Missing context" }), { segmentId: null, quote: null, start_s: null, end_s: null });
+  assert.deepEqual(placeFlag(script, segments, { text: "Missing context" }), { segmentId: null, quote: null, segmentText: null, start_s: null, end_s: null });
 });
 test("a quote that runs over a split inside one segment is found", () => {
   const long = script.split("\n").slice(segments[1].lines[0] - 1, segments[1].lines[0] + 1);

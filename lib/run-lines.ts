@@ -28,11 +28,12 @@ const plain = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\
 const trimQuote = (s: string) => s.replace(/\s+/g, " ").trim().replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, "").replace(/^(\.\.\.|\u2026)\s*|\s*(\.\.\.|\u2026)$/g, "").trim();
 
 /** Where a flag belongs. `quote` is only set when those exact words are in the segment: then the caller can mark them.
- *  With no exact match the flag still points at the segment of its line, and `quote` is null. Neither = about the whole text. */
-export function placeFlag(script: string, segments: StoredSegment[], flag: { line?: number; text?: string }): { segmentId: string | null; quote: string | null; start_s: number | null; end_s: number | null } {
+ *  With no exact match the flag still points at the segment of its line, and `quote` is null. Neither = about the whole text.
+ *  `segmentText` is the segment as it was checked, for claims the check put in its own words. */
+export function placeFlag(script: string, segments: StoredSegment[], flag: { line?: number; text?: string }): { segmentId: string | null; quote: string | null; segmentText: string | null; start_s: number | null; end_s: number | null } {
   const lines = script.split("\n");
   const textOf = (s: StoredSegment) => lines.slice(s.lines[0] - 1, s.lines[1]).join(" ");
-  const answer = (s: StoredSegment | undefined, quote: string | null) => ({ segmentId: s?.id ?? null, quote, start_s: s?.start_s ?? null, end_s: s?.end_s ?? null });
+  const answer = (s: StoredSegment | undefined, quote: string | null) => ({ segmentId: s?.id ?? null, quote, segmentText: s ? textOf(s) : null, start_s: s?.start_s ?? null, end_s: s?.end_s ?? null });
   const at = typeof flag.line === "number" ? segments.find((s) => flag.line! >= s.lines[0] && flag.line! <= s.lines[1]) : undefined;
   const want = plain(trimQuote(flag.text ?? ""));
   if (want.length >= 3) {
