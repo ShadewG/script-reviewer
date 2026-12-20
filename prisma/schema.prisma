@@ -97,11 +97,16 @@ model Review {
   originalVerdict     String? // original verdict before dismissals
   scriptEdits         Json?   // LineEdit[] — accepted line edits from Script tab
 
+  // R-8202: runs started by FOIA Sorter's Script tab (lib/runs.ts)
+  sourceKey   String?  // e.g. "sorter:script:123" or "sorter:cut:456"
+  sourceMeta  Json?    // { hash, kind, by, mode, segments: [{ id, start_s?, end_s?, lines: [first, last] }] }
+
   status    String @default("pending") // pending, processing, completed, failed
   error     String?
   verdict   String? // publishable, borderline, not_publishable
   riskScore Int?    // 0-100 (adjusted for dismissals)
 
+  @@index([sourceKey, createdAt])
   @@map("reviews")
 }
 

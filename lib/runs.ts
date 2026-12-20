@@ -1,0 +1,69 @@
+import { fromMachine } from "@/lib/auth/machine";
+import { prisma } from "@/lib/db";
+import { runPipeline } from "@/lib/pipeline/orchestrator";
+import type { CaseMetadata, FactCheckReport, LegalFlag, PolicyFlag, StageUpdate, SynthesisReport } from "@/lib/pipeline/types";
+import { placeFlag, type StoredSegment } from "@/lib/run-lines";
+
+/** R-8202: Script Shield runs started from FOIA Sorter's Script tab. Only for a service on this machine with its own token
+ *  (SCRIPT_SHIELD_RUNS_TOKEN); FOIA Sorter decides which person may start or read a run. No token set = off. */
+export const NONE = { "Cache-Control": "private, no-store" };
+export const refused = (req: Request): Response | null =>
+  fromMachine(req, process.env.SCRIPT_SHIELD_RUNS_TOKEN) ? null : Response.json({ error: "bad_token" }, { status: 401, headers: NONE });
+
+export interface SourceMeta { hash: string; kind: "script" | "cut"; by: string | null; mode: "full" | "legal_only" | "monetization_only"; segments: StoredSegment[] }
+
+/** The steps as a person reads them, in the order they finish, with the pipeline's own stage number. */
+const STEPS: [number, string][] = [[0, "Read the script"], [2, "YouTube rules"], [3, "Case research and facts"], [1, "Legal wording"], [4, "Summary"]];
+const g = globalThis as unknown as { _runs?: Map<string, Map<number, string>> };
+/** Runs alive in this process. One that says "processing" but is not here was cut off by a restart. */
+export const alive = (g._runs ??= new Map());
+export const MAX_ALIVE = 3;
+
+export function begin(id: string, script: string, metadata: CaseMetadata) {
+  const steps = new Map<number, string>();
+  alive.set(id, steps);
+  const onProgress = (u: StageUpdate) => { steps.set(u.stage, u.status); };
+  void runPipeline(id, script, metadata, onProgress)
+    .catch((err) => prisma.review.update({ where: { id }, data: { status: "failed", error: err instanceof Error ? err.message : "Pipeline failed" } }))
+    .catch((err) => console.error("[runs]", id, err instanceof Error ? err.message : err))
+    .finally(() => alive.delete(id));
+}
+
+type Row = NonNullable<Awaited<ReturnType<typeof prisma.review.findUnique>>>;
+const meta = (r: Row) => r.sourceMeta as unknown as SourceMeta;
+
+export function summary(r: Row) {
+  const steps = alive.get(r.id), cut = r.status === "processing" && !steps;
+  return {
+    id: r.id, sourceKey: r.sourceKey, kind: meta(r)?.kind ?? null, mode: meta(r)?.mode ?? null, textHash: meta(r)?.hash ?? null,
+    title: r.scriptTitle, by: meta(r)?.by ?? null, startedAt: r.createdAt, updatedAt: r.updatedAt,
+    status: r.status === "completed" ? "done" : r.status === "failed" || cut ? "failed" : "running",
+    error: r.status === "failed" ? r.error ?? "The check failed." : cut ? "The check was cut off by a restart. Run it again." : null,
+    verdict: r.verdict, riskScore: r.riskScore,
+  };
+}
+
+export function detail(r: Row) {
+  const base = summary(r), m = meta(r), report = r.synthesis as unknown as SynthesisReport | null, steps = alive.get(r.id);
+  const progress = STEPS.map(([n, name]) => ({ name, status: base.status === "done" ? "complete" : steps?.get(n) ?? "pending" }));
+  if (base.status !== "done" || !report) return { ...base, progress, result: null };
+  const place = (f: { line?: number; text?: string }) => placeFlag(r.scriptText, m?.segments ?? [], f);
+  /* The pipeline finishes with a made-up middle score when one of these two steps fails. Say it, so nobody reads that as a pass. */
+  const all = (r.legalFlags ?? report.legalFlags ?? []) as unknown as LegalFlag[], failedLegal = (f: LegalFlag) => f.text === "LEGAL REVIEW STAGE FAILED";
+  const notChecked = [...(all.some(failedLegal) ? ["Legal wording"] : []), ...(/^Synthesis stage error/.test(report.summary) ? ["Summary"] : [])];
+  const legal = all.filter((f) => !failedLegal(f)).map((f) => ({
+    type: "legal" as const, ...place(f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
+    person: f.person || null, risk: f.riskType, law: f.stateCitation || null, needsLawyer: !!f.counselReview, confidence: f.confidence }));
+  const youtube = ((r.youtubeFlags ?? report.policyFlags ?? []) as unknown as PolicyFlag[]).map((f) => ({
+    type: "youtube" as const, ...place(f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
+    policy: f.policyName, category: f.category, impact: f.impact }));
+  const facts = ((r.factCheckData as unknown as FactCheckReport | null)?.findings ?? []).map((f) => ({
+    type: "fact" as const, ...place({ line: f.line, text: f.claim }), text: f.claim, verdict: f.verdict, confidence: f.confidence,
+    reason: f.evidence, basis: f.basis, rewrite: f.suggestedRewrite || null }));
+  const edit = (e: { line?: number; original: string; suggested: string; reason: string }) => ({ ...place({ line: e.line, text: e.original }), original: e.original, suggested: e.suggested, reason: e.reason });
+  return { ...base, progress, result: {
+    notChecked,
+    summary: report.summary, dashboard: report.riskDashboard, flags: [...legal, ...youtube, ...facts],
+    mustFix: (report.criticalEdits ?? []).map(edit), shouldFix: (report.recommendedEdits ?? []).map(edit),
+    context: report.edsaChecklist ?? [], warnings: (r.analysisWarnings as string[] | null) ?? report.analysisWarnings ?? [] } };
+}
