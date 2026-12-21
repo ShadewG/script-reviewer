@@ -1,4 +1,5 @@
 import { callClaudeDetailed } from "../ai/anthropic";
+import { chatGptModel, useChatGPT } from "../ai/chatgpt";
 import { callGPTDetailed } from "../ai/openai";
 import {
   LEGAL_SYSTEM,
@@ -139,9 +140,11 @@ function buildConsensusReasoning(
   group: Array<{ flag: LegalFlag; model: string }>,
   baseReasoning: string,
   originalSeverities: Record<string, string>,
-  finalSeverity: Severity
+  finalSeverity: Severity,
+  labels?: Record<string, string>
 ): string {
-  const modelNames = group.map((g) => g.model.toUpperCase()).join(" + ");
+  const nameOf = (m: string) => (labels?.[m] ?? m).toUpperCase();
+  const modelNames = group.map((g) => nameOf(g.model)).join(" + ");
   const baseFirst = firstSentence(baseReasoning);
   const uniqExtras: string[] = [];
 
@@ -155,7 +158,7 @@ function buildConsensusReasoning(
   }
 
   const sevPairs = Object.entries(originalSeverities)
-    .map(([m, s]) => `${m.toUpperCase()}: ${s}`)
+    .map(([m, s]) => `${nameOf(m)}: ${s}`)
     .join(", ");
   const sevValues = new Set(Object.values(originalSeverities));
   const sevNote =
@@ -178,6 +181,8 @@ export interface CrossValidationRaw {
   claude: LegalFlag[];
   gpt: LegalFlag[];
   perplexity: LegalFlag[];
+  /** Names of the models that really ran, when they are not the default Claude and GPT. */
+  labels?: { claude: string; gpt: string };
 }
 
 export interface CrossValidationAudit {
@@ -191,12 +196,14 @@ export interface CrossValidationAudit {
 export function mergeFlags(
   claudeFlags: LegalFlag[],
   gptFlags: LegalFlag[],
-  perplexityFlags: LegalFlag[]
+  perplexityFlags: LegalFlag[],
+  labels?: { claude: string; gpt: string }
 ): { merged: CrossValidatedLegalFlag[]; raw: CrossValidationRaw } {
   const raw: CrossValidationRaw = {
     claude: claudeFlags,
     gpt: gptFlags,
     perplexity: perplexityFlags,
+    ...(labels ? { labels } : {}),
   };
 
   // Normalize flags — fill defaults for missing fields
@@ -275,7 +282,8 @@ export function mergeFlags(
       group,
       base.reasoning,
       originalSeverities,
-      severity
+      severity,
+      labels
     );
 
     // counselReview if ANY model says so
@@ -347,7 +355,7 @@ export async function runMultiModelLegalReview(
     } catch (err) {
       claudeParseError = err instanceof Error ? err.message : String(err);
       warnings.push(
-        `Legal review fallback: Claude returned malformed JSON and was ignored. ${claudeParseError}`
+        `Legal review fallback: ${useChatGPT() ? "ChatGPT pass 1" : "Claude"} returned malformed JSON and was ignored. ${claudeParseError}`
       );
     }
   }
@@ -357,7 +365,7 @@ export async function runMultiModelLegalReview(
     } catch (err) {
       gptParseError = err instanceof Error ? err.message : String(err);
       warnings.push(
-        `Legal review fallback: GPT returned malformed JSON and was ignored. ${gptParseError}`
+        `Legal review fallback: ${useChatGPT() ? "ChatGPT pass 2" : "GPT"} returned malformed JSON and was ignored. ${gptParseError}`
       );
     }
   }
@@ -368,18 +376,18 @@ export async function runMultiModelLegalReview(
 
   if (claudeUnavailable && gptUnavailable) {
     throw new Error(
-      `Both legal models failed: Claude: ${claudeResult.status === "rejected" ? claudeResult.reason : claudeParseError}, GPT: ${gptResult.status === "rejected" ? gptResult.reason : gptParseError}`
+      `Both legal models failed: ${useChatGPT() ? "ChatGPT pass 1" : "Claude"}: ${claudeResult.status === "rejected" ? claudeResult.reason : claudeParseError}, ${useChatGPT() ? "ChatGPT pass 2" : "GPT"}: ${gptResult.status === "rejected" ? gptResult.reason : gptParseError}`
     );
   }
 
   if (claudeResult.status === "rejected") {
     warnings.push(
-      `Legal review fallback: Claude failed and GPT-only consensus was used. ${String(claudeResult.reason)}`
+      `Legal review fallback: ${useChatGPT() ? "ChatGPT pass 1" : "Claude"} failed and ${useChatGPT() ? "pass 2" : "GPT"}-only consensus was used. ${String(claudeResult.reason)}`
     );
   }
   if (gptResult.status === "rejected") {
     warnings.push(
-      `Legal review fallback: GPT failed and Claude-only consensus was used. ${String(gptResult.reason)}`
+      `Legal review fallback: ${useChatGPT() ? "ChatGPT pass 2" : "GPT"} failed and ${useChatGPT() ? "pass 1" : "Claude"}-only consensus was used. ${String(gptResult.reason)}`
     );
   }
 
@@ -393,7 +401,7 @@ export async function runMultiModelLegalReview(
           outputTokens: claudeResult.value.usage?.outputTokens,
         }
       : {
-          model: "claude-opus-4-6",
+          model: useChatGPT() ? chatGptModel() : "claude-opus-4-6",
           status: "error",
           error:
             claudeResult.status === "rejected"
@@ -409,7 +417,7 @@ export async function runMultiModelLegalReview(
           outputTokens: gptResult.value.usage?.outputTokens,
         }
       : {
-          model: "gpt-5.4",
+          model: useChatGPT() ? chatGptModel() : "gpt-5.4",
           status: "error",
           error:
             gptResult.status === "rejected"
@@ -418,6 +426,13 @@ export async function runMultiModelLegalReview(
         },
   ];
 
-  const { merged, raw } = mergeFlags(claudeFlags, gptFlags, []);
+  // Under the ChatGPT route both passes are the same model: say so instead of claiming Claude.
+  const labels = useChatGPT()
+    ? {
+        claude: `${claudeResult.status === "fulfilled" ? claudeResult.value.model : chatGptModel()} pass 1`,
+        gpt: `${gptResult.status === "fulfilled" ? gptResult.value.model : chatGptModel()} pass 2`,
+      }
+    : undefined;
+  const { merged, raw } = mergeFlags(claudeFlags, gptFlags, [], labels);
   return { flags: merged, raw, warnings, audits };
 }

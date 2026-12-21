@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DocumentFacts } from "./types";
 import { callGPTMiniDetailed } from "@/lib/ai/openai";
+import { callChatGPT, useChatGPT } from "@/lib/ai/chatgpt";
 import {
   getOpenRouter,
   isOpenRouterConfigured,
@@ -142,6 +143,31 @@ async function extractFromContent(
   let result: string;
   for (let attempt = 1; ; attempt++) {
     try {
+      if (useChatGPT()) {
+        const texts: string[] = [];
+        const images: Array<{ base64: string; mediaType?: string }> = [];
+        for (const block of contentBlocks) {
+          if (block.type === "text") texts.push(block.text);
+          else if (block.type === "image") {
+            const source = block.source as { media_type: string; data: string };
+            images.push({ base64: source.data, mediaType: source.media_type });
+          } else {
+            // Codex cannot read a raw PDF without a shell. Never fall back to a paid API silently.
+            throw new Error(
+              `Claude API error: "${fileName}" is a scanned PDF; reading it needs SCRIPT_SHIELD_AI=openrouter`
+            );
+          }
+        }
+        const res = await callChatGPT({
+          system: EXTRACTION_SYSTEM,
+          prompt: texts.join("\n\n") || `Extract the facts from the attached image of ${fileName}.`,
+          label: "doc-image",
+          json: true,
+          images,
+        });
+        result = res.text;
+        break;
+      }
       if (isOpenRouterConfigured()) {
         const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
         let isOpenRouterSupported = true;

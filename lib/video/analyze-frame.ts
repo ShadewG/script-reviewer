@@ -5,6 +5,7 @@ import {
   isOpenRouterConfigured,
   openRouterModel,
 } from "../ai/openrouter";
+import { callChatGPT, useChatGPT } from "../ai/chatgpt";
 import type { VideoFrameRisk } from "../pipeline/types";
 
 const ANALYSIS_RETRIES = 2;
@@ -188,6 +189,20 @@ async function analyzeFramesBase64(
 ): Promise<VideoFrameRisk[]> {
   for (let attempt = 1; ; attempt++) {
     try {
+      if (useChatGPT()) {
+        const res = await callChatGPT({
+          system: FRAME_SYSTEM,
+          prompt:
+            frames.map((f, i) => `Image ${i + 1}: ${f.label}`).join("\n") +
+            `\nReview this ${frames.length > 1 ? "sequence of nearby frames" : "frame"} for policy/privacy risks.`,
+          label: "video-frame",
+          json: true,
+          effort: "low",
+          images: frames.map((f) => ({ base64: f.base64, mediaType: "image/jpeg" })),
+        });
+        const parsed = parseJsonSafe<{ risks?: VideoFrameRisk[] }>(res.text);
+        return normalizeAndFilterRisks(parsed?.risks ?? []);
+      }
       if (isOpenRouterConfigured()) {
         const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
         for (const frame of frames) {

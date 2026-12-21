@@ -181,6 +181,7 @@ interface ReviewData {
     claude: LegalFlag[];
     gpt: LegalFlag[];
     perplexity: LegalFlag[];
+    labels?: { claude: string; gpt: string };
   } | null;
   youtubeFlags: PolicyFlag[] | null;
   parsedEntities: ParsedScript | null;
@@ -2623,15 +2624,15 @@ function ResultsContent() {
             {data.legalCrossValidation && (
               <div className="border border-[var(--border)] bg-[var(--bg-surface)] p-3 mb-4">
                 <div className="text-xs text-[var(--text-dim)] uppercase tracking-wider mb-2">
-                  Cross-Validation Summary (Claude + GPT)
+                  Cross-Validation Summary ({data.legalCrossValidation.labels ? `${data.legalCrossValidation.labels.claude} + ${data.legalCrossValidation.labels.gpt}` : "Claude + GPT"})
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[10px]">
                   <div>
-                    <span className="text-[var(--text-dim)]">Claude Opus: </span>
+                    <span className="text-[var(--text-dim)]">{data.legalCrossValidation.labels?.claude ?? "Claude Opus"}: </span>
                     <span className="text-[var(--text-bright)]">{data.legalCrossValidation.claude.length} flags</span>
                   </div>
                   <div>
-                    <span className="text-[var(--text-dim)]">GPT-5.4: </span>
+                    <span className="text-[var(--text-dim)]">{data.legalCrossValidation.labels?.gpt ?? "GPT-5.4"}: </span>
                     <span className="text-[var(--text-bright)]">{data.legalCrossValidation.gpt.length} flags</span>
                   </div>
                 </div>
@@ -2725,7 +2726,7 @@ function ResultsContent() {
                         <div className="flex gap-3 text-[10px]">
                           {cv.models.map((m) => (
                             <span key={m}>
-                              <span className="text-[var(--text-dim)]">{m}: </span>
+                              <span className="text-[var(--text-dim)]">{data.legalCrossValidation?.labels?.[m as "claude" | "gpt"] ?? m}: </span>
                               <span style={{ color: sevColor(cv.originalSeverities[m]) }}>
                                 {cv.originalSeverities[m]}
                               </span>

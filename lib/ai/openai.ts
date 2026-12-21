@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { AITextResult } from "./shared";
 import { withModelRetry } from "./shared";
+import { callChatGPT, useChatGPT } from "./chatgpt";
 import {
   callOpenRouterDetailed,
   isOpenRouterConfigured,
@@ -33,6 +34,9 @@ export async function callGPTMiniDetailed(
   systemPrompt: string,
   userPrompt: string
 ): Promise<AITextResult> {
+  if (useChatGPT()) {
+    return callChatGPT({ system: systemPrompt, prompt: userPrompt, label: "gpt-mini", json: true, effort: "low" });
+  }
   if (isOpenRouterConfigured()) {
     return callOpenRouterDetailed(
       openRouterModel("OPENROUTER_GPT_MINI_MODEL", "openai/gpt-4.1-mini"),
@@ -68,6 +72,9 @@ export async function callGPTSmartMiniDetailed(
   systemPrompt: string,
   userPrompt: string
 ): Promise<AITextResult> {
+  if (useChatGPT()) {
+    return callChatGPT({ system: systemPrompt, prompt: userPrompt, label: "gpt-smart-mini", json: true, effort: "medium" });
+  }
   if (isOpenRouterConfigured()) {
     return callOpenRouterDetailed(
       openRouterModel("OPENROUTER_GPT_SMART_MINI_MODEL", "openai/gpt-5.4-mini"),
@@ -103,6 +110,9 @@ export async function callGPTDetailed(
   systemPrompt: string,
   userPrompt: string
 ): Promise<AITextResult> {
+  if (useChatGPT()) {
+    return callChatGPT({ system: systemPrompt, prompt: userPrompt, label: "gpt", json: false, effort: "high" });
+  }
   if (isOpenRouterConfigured()) {
     return callOpenRouterDetailed(
       openRouterModel("OPENROUTER_GPT_MODEL", "openai/gpt-5.4"),

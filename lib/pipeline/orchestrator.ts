@@ -4,6 +4,7 @@ import {
   callGPTDetailed,
 } from "../ai/openai";
 import { callClaudeDetailed } from "../ai/anthropic";
+import { useChatGPT } from "../ai/chatgpt";
 import { callSonarDetailed } from "../ai/perplexity";
 import { hashPrompt } from "../ai/shared";
 import { searchDocumentsForClaims, formatSearchResults } from "./document-search";
@@ -1079,6 +1080,8 @@ export async function runPipeline(
         promptHash,
       });
     } catch (claudeErr) {
+      // Same model on the ChatGPT route (already retried on the backup account): fail the step, no relabelled retry.
+      if (useChatGPT()) throw claudeErr;
       const warning = `Synthesis fallback: Claude failed and GPT was used instead. ${String(claudeErr)}`;
       addWarning(warning);
       const startedAt = Date.now();

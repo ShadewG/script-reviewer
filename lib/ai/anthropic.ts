@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
 import type { AITextResult } from "./shared";
 import { withModelRetry } from "./shared";
+import { callChatGPT, streamChatGPTMessages, useChatGPT } from "./chatgpt";
 import {
   callOpenRouterDetailed,
   isOpenRouterConfigured,
@@ -27,6 +28,9 @@ export async function callClaudeDetailed(
   systemPrompt: string,
   userPrompt: string
 ): Promise<AITextResult> {
+  if (useChatGPT()) {
+    return callChatGPT({ system: systemPrompt, prompt: userPrompt, label: "claude-role", effort: "high" });
+  }
   if (isOpenRouterConfigured()) {
     return callOpenRouterDetailed(
       openRouterModel("OPENROUTER_CLAUDE_MODEL", "anthropic/claude-opus-4.6"),
@@ -66,6 +70,10 @@ export async function* streamClaudeMessages(
     model?: string;
   }
 ): AsyncGenerator<string> {
+  if (useChatGPT()) {
+    yield* streamChatGPTMessages(systemPrompt, messages);
+    return;
+  }
   if (isOpenRouterConfigured()) {
     const openRouterMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] =
       messages.map((message) => ({

@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { AITextResult } from "./shared";
 import { withModelRetry } from "./shared";
+import { callChatGPT, useChatGPT } from "./chatgpt";
 import {
   callOpenRouterDetailed,
   isOpenRouterConfigured,
@@ -29,6 +30,14 @@ export async function callSonarLegal(prompt: string): Promise<string> {
 }
 
 export async function callSonarDetailed(query: string): Promise<AITextResult> {
+  if (useChatGPT()) {
+    return callChatGPT({
+      system: "You are a precise web research assistant. Answer with sourced, concise findings.",
+      prompt: query,
+      label: "research",
+      search: true,
+    });
+  }
   if (isOpenRouterConfigured()) {
     return callOpenRouterDetailed(
       openRouterModel("OPENROUTER_SONAR_MODEL", "perplexity/sonar-pro"),
