@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import { SuggestionHint, useHandPick, useSuggestion } from "./suggestion";
 import { useRouter } from "next/navigation";
 import type { VideoFrameFinding } from "@/lib/pipeline/types";
 import { useTheme } from "@/lib/theme";
@@ -162,8 +163,7 @@ export default function Home() {
   const [gdocUrl, setGdocUrl] = useState("");
   const [gdocFetching, setGdocFetching] = useState(false);
   const [gdocPreview, setGdocPreview] = useState<{ text: string; lineCount: number; charCount: number } | null>(null);
-  const [state, setState] = useState("California");
-  const [caseStatus, setCaseStatus] = useState("convicted");
+  // nothing is picked until the script says it or a person does
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("full");
   const [hasMinors, setHasMinors] = useState(false);
   const [footageTypes, setFootageTypes] = useState<string[]>([]);
@@ -186,6 +186,14 @@ export default function Home() {
   const [stages, setStages] = useState<StageStatus[]>([]);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // the same text the check will read, a transcribed video included
+  const readText = [(inputMode === "gdoc" ? gdocPreview?.text || "" : script).trim(), captions.trim(), videoTranscript.trim()].filter(Boolean).join("\n\n");
+  const suggestion = useSuggestion(readText);
+  // a hand pick belongs to the exact script it was made on: after any change it is asked for again
+  const [pickedState, setState, stateDropped] = useHandPick(readText);
+  const [pickedStatus, setCaseStatus, statusDropped] = useHandPick(readText);
+  const state = pickedState ?? suggestion.data?.state ?? "";
+  const caseStatus = pickedStatus ?? suggestion.data?.case_status ?? "";
   const stageStartTimes = useRef<Record<number, number>>({});
 
   const toggleFootage = (type: string) => {
@@ -463,7 +471,10 @@ export default function Home() {
     const baseScript = inputMode === "gdoc" ? gdocPreview?.text || "" : script;
     return [baseScript.trim(), captions.trim(), videoTranscript.trim()].filter(Boolean).join("\n");
   })();
-  const canSubmit = currentScript.trim().length > 0 || (inputMode === "gdoc" && gdocUrl.trim().length > 0);
+  const hasScript = currentScript.trim().length > 0 || (inputMode === "gdoc" && gdocUrl.trim().length > 0);
+  // a Google Doc is read into the box first: the state and status are about its words, not its link
+  const unread = inputMode === "gdoc" && !gdocPreview;
+  const canSubmit = hasScript && !unread && Boolean(state && caseStatus) && !suggestion.reading;
 
   return (
     <div className="min-h-screen p-4 max-w-5xl mx-auto">
@@ -623,10 +634,12 @@ export default function Home() {
               className="w-full"
               disabled={running}
             >
+              <option value="">PICK ONE</option>
               {US_STATES.map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>
+            <SuggestionHint value={state} suggested={suggestion.data?.state} why={suggestion.data?.state_why} follow={() => setState(null)} disabled={running} />
           </div>
 
           <div>
@@ -639,10 +652,16 @@ export default function Home() {
               className="w-full"
               disabled={running}
             >
+              <option value="">PICK ONE</option>
               {CASE_STATUSES.map((s) => (
                 <option key={s.value} value={s.value}>{s.label}</option>
               ))}
             </select>
+            <SuggestionHint value={caseStatus} suggested={suggestion.data?.case_status} why={suggestion.data?.status_why} follow={() => setCaseStatus(null)} disabled={running} />
+            {suggestion.note && <p role="status" className="mt-1 text-xs text-[var(--text-dim)]">{suggestion.note}</p>}
+            {(stateDropped || statusDropped) && (
+              <p role="status" className="mt-1 text-xs text-[var(--text-dim)]">The script changed, so your own pick was cleared. Check both.</p>
+            )}
           </div>
 
           <div>
@@ -877,6 +896,11 @@ export default function Home() {
           >
             {running ? "ANALYZING..." : "ANALYZE SCRIPT"}
           </button>
+          {hasScript && !canSubmit && !running && (
+            <p className="text-xs text-[var(--text-dim)]">
+              {unread ? "Fetch the doc first." : suggestion.reading ? "Wait for the script to be read." : "Pick the state and the case status first."}
+            </p>
+          )}
 
           {stages.length > 0 && (
             <div className="border border-[var(--border)] bg-[var(--bg-surface)] p-3 space-y-3">
