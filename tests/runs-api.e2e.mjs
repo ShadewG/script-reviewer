@@ -148,7 +148,9 @@ try {
   assert.equal(reread, calls - plain0);
   ok("documents are read, shown with their facts, part of what makes a check the same, and not read twice");
   failLegal = true; const c = await call("/api/runs", { ...body, sourceKey: "sorter:cut:2", kind: "cut" }); const cr = await finish(c.json.id);
-  assert.deepEqual(cr.result.notChecked, ["Legal wording"]); assert.ok(!cr.result.flags.some((x) => x.text === "LEGAL REVIEW STAGE FAILED")); failLegal = false; ok("a legal step that failed is named as not checked");
+  assert.deepEqual(cr.result.notChecked, ["Legal wording"]); assert.ok(!cr.result.flags.some((x) => x.text === "LEGAL REVIEW STAGE FAILED")); 
+  assert.deepEqual([cr.verdict, cr.riskScore, cr.originalVerdict, cr.result.dashboard], [null, null, null, {}]); assert.match(cr.result.summary, /^Not checked/);
+  failLegal = false; ok("a legal step that failed is named as not checked");
   /* R-3034: the optional fields, follow-up questions and checks made on the standalone page */
   const det = { ...body, sourceKey: "sorter:script:11", videoTitle: "A title", thumbnailDesc: "A mugshot", footageTypes: ["Photos", "Bodycam"] };
   const t = await call("/api/runs", det); assert.equal(t.code, 202); await finish(t.json.id);
@@ -183,6 +185,20 @@ try {
   assert.equal((await call("/api/runs/oldreviewoldreview")).code, 404); ok("reviews made on the old site are not handed out here");
   assert.equal((await call("/api/desk-list")).code, 401);
   assert.ok((await call("/api/desk-list", null, { authorization: `Bearer ${TOKEN}2` })).json.length > 3); ok("the search list answers with its own token only");
+  /* R-3034: rows as crashed runs left them in the database: completed, "borderline, 50" */
+  const dash = `"riskDashboard":{"legal":"medium"}`, crash = (rid, key, synth, warn) => psql("-c", `insert into reviews(id,"updatedAt","scriptText","caseState","caseStatus",status,"sourceKey",synthesis,"analysisWarnings","riskScore",verdict) values ('${rid}',now(),'x','Ohio','charged','completed',${key},'{${synth},${dash}}','${warn}',50,'borderline')`);
+  crash("crashedsummaryxx", "'sorter:script:20'", `"summary":"Synthesis stage error: bad JSON."`, "[]");
+  crash("crashedyoutubexx", "null", `"summary":"Generally publishable."`, '["YouTube policy stage degraded: SyntaxError"]');
+  crash("finefallbackxxxx", "'sorter:script:20'", `"summary":"Fine."`, '["Legal review fallback: GPT only."]');
+  const listed = (await call("/api/runs?sourceKey=sorter:script:20")).json.runs, of = (l, rid) => l.find((x) => x.id === rid);
+  assert.deepEqual([of(listed, "crashedsummaryxx").verdict, of(listed, "crashedsummaryxx").riskScore, of(listed, "crashedsummaryxx").notChecked], [null, null, ["Summary"]]);
+  assert.deepEqual([of(listed, "finefallbackxxxx").verdict, of(listed, "finefallbackxxxx").riskScore], ["borderline", 50]);
+  const site = async (path) => (await call(path, null, signedIn())).json;
+  const history = await site("/api/reviews"), one = await site("/api/reviews/crashedyoutubexx");
+  assert.deepEqual([of(history, "crashedyoutubexx").verdict, of(history, "crashedyoutubexx").riskScore, of(history, "crashedyoutubexx").synthesis], [null, null, undefined]);
+  assert.deepEqual([one.verdict, one.riskScore, one.synthesis.verdict, one.synthesis.riskDashboard, one.notChecked], [null, null, null, null, ["YouTube rules"]]);
+  assert.equal(psql("-c", `select verdict || '|' || "riskScore" from reviews where id='crashedyoutubexx'`).trim(), "borderline|50");
+  ok("a crashed check shows no verdict or score anywhere, and its stored row is untouched");
   console.log("ALL OK");
 } finally {
   if (app?.exitCode === null) app.kill("SIGKILL"); portal.close(); portal.closeAllConnections(); ai.close(); ai.closeAllConnections();

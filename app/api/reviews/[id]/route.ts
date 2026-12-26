@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
+import { shown } from "@/lib/unchecked";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ export async function GET(
   if (!review) {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
-  return Response.json(review);
+  return Response.json(shown(review));
 }
 
 export async function PATCH(

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { unchecked } from "@/lib/unchecked";
 import { runPipeline } from "@/lib/pipeline/orchestrator";
 import { normalizeScriptForAnalysis } from "@/lib/utils/normalize-script";
 import type { CaseMetadata, StageUpdate, VideoFrameFinding } from "@/lib/pipeline/types";
@@ -38,6 +39,8 @@ export async function POST(
 
   const normalizedScriptText = normalizeScriptForAnalysis(review.scriptText);
   const shouldResetCheckpoints = normalizedScriptText !== review.scriptText;
+  /* Try again on a crashed check: the steps that crashed run again, and their warnings and made-up score go */
+  const crashed = unchecked(review);
 
   await prisma.review.update({
     where: { id },
@@ -45,6 +48,16 @@ export async function POST(
       status: "processing",
       error: null,
       scriptText: normalizedScriptText,
+      ...(crashed.length
+        ? {
+            analysisWarnings: [] as never,
+            originalRiskScore: null,
+            originalVerdict: null,
+            ...(crashed.includes("Legal wording") ? { legalFlags: Prisma.JsonNull, legalCrossValidation: Prisma.JsonNull } : {}),
+            ...(crashed.includes("YouTube rules") ? { youtubeFlags: Prisma.JsonNull } : {}),
+            ...(crashed.includes("Facts") ? { factCheckData: Prisma.JsonNull, researchData: Prisma.JsonNull, legalFlags: Prisma.JsonNull, youtubeFlags: Prisma.JsonNull } : {}),
+          }
+        : {}),
       ...(shouldResetCheckpoints
         ? {
             parsedEntities: Prisma.JsonNull,

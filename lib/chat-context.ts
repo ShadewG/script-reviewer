@@ -1,3 +1,4 @@
+import { notCheckedText, unchecked } from "@/lib/unchecked";
 import type { Review } from "@prisma/client";
 import type { DocumentFacts } from "@/lib/documents/types";
 
@@ -50,9 +51,9 @@ ${review.scriptText}
 ${buildDocContext(docs)}
 
 === ANALYSIS SUMMARY ===
-Verdict: ${synthesis?.verdict ?? review.verdict}
+${unchecked(review).length ? notCheckedText(unchecked(review)) : `Verdict: ${synthesis?.verdict ?? review.verdict}
 Risk Score: ${synthesis?.riskScore ?? review.riskScore}
-${(synthesis?.summary as string) ?? ""}
+${(synthesis?.summary as string) ?? ""}`}
 
 === LEGAL FLAGS (${legalFlags.length}) ===
 ${legalFlags.slice(0, 20).map((f, i) => `${i + 1}. [${f.severity}] Line ${f.line ?? "?"}: ${f.reasoning}`).join("\n")}

@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
+import { unchecked } from "@/lib/unchecked";
 import type { LegalFlag, PolicyFlag } from "@/lib/pipeline/types";
 import { computeAdjustedScore } from "@/lib/dismiss-score";
 import { flagKey } from "@/lib/flag-key";
@@ -71,5 +72,5 @@ export async function POST(
     },
   });
 
-  return Response.json(updated);
+  return Response.json(unchecked(review).length ? { ...updated, riskScore: null, verdict: null, originalRiskScore: null, originalVerdict: null } : updated);
 }

@@ -8,6 +8,7 @@ import { processDocumentText } from "@/lib/documents/process";
 import { processUploadedDocuments } from "@/lib/documents/upload";
 import { backing, extractDocs, type DocRef, type RunDoc, type StoredDoc } from "@/lib/run-documents";
 import { researchView, peopleView } from "@/lib/run-report";
+import { notCheckedText, shown, unchecked } from "@/lib/unchecked";
 
 /** R-8202: Script Shield runs started from FOIA Sorter's Script tab. Only for a service on this machine with its own token
  *  (SCRIPT_SHIELD_RUNS_TOKEN); FOIA Sorter decides which person may start or read a run. No token set = off. */
@@ -63,14 +64,16 @@ const meta = (r: Row) => r.sourceMeta as unknown as SourceMeta;
 
 export function summary(r: Row) {
   const steps = alive.get(r.id), cut = r.status === "processing" && !steps;
+  const v = shown(r);
   return {
+    notChecked: v.notChecked,
     id: r.id, sourceKey: r.sourceKey, kind: meta(r)?.kind ?? null, mode: meta(r)?.mode ?? null, textHash: meta(r)?.hash ?? null,
     title: r.scriptTitle, by: meta(r)?.by ?? null, startedAt: r.createdAt, updatedAt: r.updatedAt,
     status: r.status === "completed" ? "done" : r.status === "failed" || cut ? "failed" : "running",
     error: r.status === "failed" ? r.error ?? "The check failed." : cut ? "The check was cut off by a restart. Run it again." : null,
-    verdict: r.verdict, riskScore: r.riskScore,
+    verdict: v.verdict, riskScore: v.riskScore,
     /* before anyone's dismissals (null until the first one): FOIA Sorter's list shows these */
-    originalRiskScore: r.originalRiskScore, originalVerdict: r.originalVerdict,
+    originalRiskScore: v.originalRiskScore, originalVerdict: v.originalVerdict,
   };
 }
 
@@ -85,7 +88,7 @@ export function detail(r: Row) {
   const act = (kind: "legal" | "policy", f: { line?: number; text: string }) => ({
     key: flagKey(kind, f.line, f.text), line: f.line ?? null, lineText: typeof f.line === "number" ? lines[f.line - 1] ?? null : null });
   const all = (r.legalFlags ?? report.legalFlags ?? []) as unknown as LegalFlag[], failedLegal = (f: LegalFlag) => f.text === "LEGAL REVIEW STAGE FAILED";
-  const notChecked = [...(all.some(failedLegal) ? ["Legal wording"] : []), ...(/^Synthesis stage error/.test(report.summary) ? ["Summary"] : [])];
+  const notChecked = unchecked(r);
   const legal = all.filter((f) => !failedLegal(f)).map((f) => ({
     type: "legal" as const, ...place(f), ...act("legal", f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
     person: f.person || null, risk: f.riskType, law: f.stateCitation || null, needsLawyer: !!f.counselReview, confidence: f.confidence }));
@@ -109,9 +112,9 @@ export function detail(r: Row) {
   return { ...base, progress, result: {
     notChecked,
     dismissed: dismissals(r).map((d) => ({ key: d.key, reason: d.reason, note: d.note ?? null, by: d.displayName ?? null, at: d.at })),
-    originalRiskScore: r.originalRiskScore, originalVerdict: r.originalVerdict,
+    originalRiskScore: base.originalRiskScore, originalVerdict: base.originalVerdict,
     edits: lineEdits(r).map((e) => ({ line: e.lineNumber, before: e.originalText, after: e.newText, verdict: e.verdict, by: e.displayName ?? null, at: e.timestamp })),
-    summary: report.summary, dashboard: report.riskDashboard, flags: [...legal, ...youtube, ...facts],
+    summary: notChecked.length ? notCheckedText(notChecked) : report.summary, dashboard: notChecked.length ? {} : report.riskDashboard, flags: [...legal, ...youtube, ...facts],
     mustFix: (report.criticalEdits ?? []).map(edit), shouldFix: (report.recommendedEdits ?? []).map(edit),
     /* the optional details it was checked with, so the Script page can show them again in any browser */
     details: { videoTitle: r.videoTitle && r.videoTitle !== r.scriptTitle ? r.videoTitle : "", thumbnailDesc: r.thumbnailDesc ?? "",

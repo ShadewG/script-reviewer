@@ -14,6 +14,7 @@ interface ReviewListItem {
   status: string;
   verdict: string | null;
   riskScore: number | null;
+  notChecked?: string[];
 }
 
 function verdictColor(v: string | null) {
@@ -246,7 +247,7 @@ export default function ReviewsPage() {
                   className="text-xs uppercase font-bold self-center"
                   style={{ color: verdictColor(review.verdict) }}
                 >
-                  {review.verdict ? review.verdict.replaceAll("_", " ") : "--"}
+                  {review.notChecked?.length ? "not checked" : review.verdict ? review.verdict.replaceAll("_", " ") : "--"}
                 </span>
                 <span className="text-right self-center">
                   {review.riskScore != null ? (

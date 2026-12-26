@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { textHash, toScript } from "@/lib/run-lines";
 import { alive, begin, MAX_ALIVE, NONE, ours, refused, storedDocs, summary, type SourceMeta } from "@/lib/runs";
+import { unchecked } from "@/lib/unchecked";
 import { DocInput, docRefs, MAX_DOC_CHARS, sameDocs } from "@/lib/run-documents";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
   const asked = (r: (typeof earlier)[number]) => { const m = r.sourceMeta as unknown as SourceMeta | null; return m?.hash === hash && m.mode === b.mode && sameDocs(m.docs, refs) && r.caseState === b.state && r.caseStatus === b.caseStatus && r.hasMinors === b.hasMinors
     && (r.thumbnailDesc ?? "") === b.thumbnailDesc && [...(Array.isArray(r.footageTypes) ? (r.footageTypes as string[]) : [])].sort().join() === footage.join()
     && (r.videoTitle ?? r.scriptTitle) === videoTitle; };
-  const same = earlier.find((r) => asked(r) && summary(r).status !== "failed"
+  const same = earlier.find((r) => asked(r) && summary(r).status !== "failed" && !unchecked(r).length
     /* a check that could not read one of its documents is not the answer for them */
     && (r.status !== "completed" || storedDocs(r).length >= refs.length));
   /* a running one is never started twice, not even with again */

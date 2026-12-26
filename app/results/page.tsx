@@ -156,6 +156,7 @@ interface ParsedScript {
 }
 
 interface ReviewData {
+  notChecked?: string[];
   id: string;
   createdAt: string;
   scriptTitle: string | null;
@@ -223,8 +224,11 @@ function formatReportText(data: ReviewData): string {
   lines.push("");
 
   if (report) {
-    lines.push(`VERDICT: ${report.verdict.replaceAll("_", " ").toUpperCase()}`);
-    lines.push(`RISK SCORE: ${report.riskScore}/100`);
+    if (data.notChecked?.length) lines.push("VERDICT: NOT CHECKED");
+    else {
+      lines.push(`VERDICT: ${report.verdict.replaceAll("_", " ").toUpperCase()}`);
+      lines.push(`RISK SCORE: ${report.riskScore}/100`);
+    }
     lines.push("");
     lines.push(report.summary);
     lines.push("");
@@ -1330,8 +1334,26 @@ function ResultsContent() {
         </div>
       )}
 
+      {/* A check that crashed has no verdict (R-3034) */}
+      {report && !!data.notChecked?.length && (
+        <div data-testid="not-checked" className="border border-[var(--yellow)] p-4 mb-6">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-xl tracking-widest uppercase font-bold text-[var(--yellow)]">Not checked</span>
+            <button
+              onClick={handleResume}
+              disabled={resuming}
+              data-no-print
+              className="text-xs uppercase tracking-wider border border-[var(--accent)] text-[var(--accent)] px-3 py-2 hover:bg-[var(--accent)] hover:text-[var(--bg)] disabled:opacity-50"
+            >
+              {resuming ? "Checking..." : "Try again"}
+            </button>
+          </div>
+          <p className="text-sm text-[var(--text)] leading-relaxed mt-3">{report.summary}</p>
+        </div>
+      )}
+
       {/* Verdict Banner */}
-      {report && (
+      {report && !data.notChecked?.length && (
         <div
           data-tour="verdict-banner"
           className="border p-4 mb-6"
@@ -2917,7 +2939,7 @@ function ResultsContent() {
                 <p className="text-xs text-[var(--text-dim)]">
                   {allPolicyFlags.length === 0 ? "No YouTube policy flags identified." : "All policy flags hidden by severity filter."}
                 </p>
-                {allPolicyFlags.length === 0 && report?.riskDashboard?.monetization !== "full_ads" && (
+                {allPolicyFlags.length === 0 && report?.riskDashboard && report.riskDashboard.monetization !== "full_ads" && (
                   <p className="text-xs text-[var(--yellow)]">
                     Monetization was marked {report?.riskDashboard?.monetization.replaceAll("_", " ")} in synthesis,
                     but no specific policy flags were returned for this review.

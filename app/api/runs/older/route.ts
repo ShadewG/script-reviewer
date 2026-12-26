@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { asStored, flat, matchOf, MIN_SAME } from "@/lib/run-older";
 import { detail, NONE, refused } from "@/lib/runs";
+import { shown } from "@/lib/unchecked";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
     return row ? Response.json({ ...detail(row), matched: found.get(id) }, { headers: NONE }) : no(404, "not_found");
   }
   const list = await prisma.review.findMany({ where: { id: { in: [...found.keys()].slice(0, 30) } }, orderBy: { createdAt: "desc" },
-    select: { id: true, createdAt: true, scriptTitle: true, verdict: true, riskScore: true } });
-  return Response.json({ runs: list.map((r) => ({ id: r.id, startedAt: r.createdAt, title: r.scriptTitle, verdict: r.verdict, riskScore: r.riskScore, matched: found.get(r.id) })) }, { headers: NONE });
+    select: { id: true, createdAt: true, scriptTitle: true, verdict: true, riskScore: true,
+      status: true, synthesis: true, legalFlags: true, youtubeFlags: true, analysisWarnings: true } });
+  return Response.json({ runs: list.map(shown).map((r) => ({ id: r.id, startedAt: r.createdAt, title: r.scriptTitle, verdict: r.verdict, riskScore: r.riskScore, notChecked: r.notChecked, matched: found.get(r.id) })) }, { headers: NONE });
 }
