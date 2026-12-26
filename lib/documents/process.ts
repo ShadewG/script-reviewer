@@ -526,6 +526,17 @@ async function extractFromPdfText(
     return null;
   }
 
+  return extractFromText(trimmed, fileName);
+}
+
+/** Facts from text that is already read (a PDF's own text, or a case document FOIA Sorter has read). Pages end in \f. */
+export async function processDocumentText(text: string, fileName: string): Promise<DocumentFacts> {
+  const facts = await extractFromText(text.trim(), fileName);
+  if (!facts) throw new Error(`No text in "${fileName}"`);
+  return facts;
+}
+
+async function extractFromText(trimmed: string, fileName: string): Promise<DocumentFacts | null> {
   const textChunks = splitPdfTextIntoChunks(trimmed);
   if (textChunks.length === 0) return null;
 

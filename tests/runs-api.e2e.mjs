@@ -11,6 +11,7 @@ const PG = process.env.PG_BIN ?? "/usr/lib/postgresql/16/bin", dir = mkdtempSync
 const [PGP, AI, APP, PORTAL] = [55441, 55442, 55443, 55444], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let app, hold = 0, failLegal = false, calls = 0, rechecks = 0, lineChecks = 0;
 const answer = (sys) => {
+  if (/analyzing a legal document/i.test(sys)) return { docType: "police_report", summary: "A charge sheet.", people: [], events: [], evidence: [], quotes: [{ text: "He was charged in May.", speaker: "Officer" }], verifiableFacts: [{ claim: "Daniel Doe was charged with murder", source: "p.1", confidence: "confirmed" }] };
   if (/script parser/i.test(sys)) return { entities: [{ name: "Daniel Doe", role: "suspect", allegations: [], labels: [] }], profanity: [], graphicContent: [], claims: [], locations: [], dates: [], timeline: [] };
   if (/defamation and media law/i.test(sys)) return [{ line: 1, text: "Daniel Doe is a murderer", person: "Daniel Doe", riskType: "defamation", severity: "high", reasoning: "Not convicted", saferRewrite: "Daniel Doe is charged with murder", counselReview: true, confidence: 0.9 }];
   if (/synthes/i.test(sys)) return { verdict: "borderline", riskScore: 40, summary: "One line to fix.", riskDashboard: { communityGuidelines: "low", ageRestriction: "low", monetization: "full_ads", privacy: "low", legal: "high" }, criticalEdits: [{ line: 1, original: "Daniel Doe is a murderer", suggested: "Daniel Doe is charged with murder", reason: "Not convicted" }], recommendedEdits: [], edsaChecklist: [], legalFlags: [], policyFlags: [] };
@@ -132,6 +133,19 @@ try {
   const b2 = await call("/api/runs", { ...body, segments: [{ id: "s1", text: "Daniel Doe is charged." }] }); assert.notEqual(b2.json.id, a.json.id); await finish(b2.json.id);
   const list = (await call("/api/runs?sourceKey=sorter:script:1")).json.runs; assert.deepEqual(list.map((x) => x.id), [b2.json.id, a.json.id]); ok("the same text is not paid for twice; changed text is a new run; the list is newest first");
 
+  /* R-3034: supporting documents */
+  const doc = { id: "case:file:4", name: "Charge sheet.pdf", text: "Charge sheet. Daniel Doe was charged with murder in May. ".repeat(3) };
+  const withDoc = { ...body, sourceKey: "sorter:script:9", documents: [doc] };
+  const w = await call("/api/runs", withDoc); assert.equal(w.code, 202); const wr = await finish(w.json.id);
+  assert.equal(wr.status, "done"); assert.equal(wr.progress[0].name, "Read the documents");
+  assert.deepEqual([wr.result.documents[0].id, wr.result.documents[0].name, wr.result.documents[0].facts[0].claim], ["case:file:4", "Charge sheet.pdf", "Daniel Doe was charged with murder"]);
+  assert.equal(wr.result.people.list[0].name, "Daniel Doe"); assert.ok(!JSON.stringify(wr.result.documents).includes("Charge sheet. Daniel"));
+  assert.equal((await call("/api/runs", withDoc)).json.id, w.json.id);
+  const without = await call("/api/runs", { ...withDoc, documents: [] }); assert.notEqual(without.json.id, w.json.id); assert.equal((await finish(without.json.id)).result.documents.length, 0);
+  const before = calls, again = await call("/api/runs", { ...withDoc, again: true }); await finish(again.json.id);
+  const reread = calls - before, plain0 = calls; await finish((await call("/api/runs", { ...withDoc, documents: [], again: true })).json.id);
+  assert.equal(reread, calls - plain0);
+  ok("documents are read, shown with their facts, part of what makes a check the same, and not read twice");
   failLegal = true; const c = await call("/api/runs", { ...body, sourceKey: "sorter:cut:2", kind: "cut" }); const cr = await finish(c.json.id);
   assert.deepEqual(cr.result.notChecked, ["Legal wording"]); assert.ok(!cr.result.flags.some((x) => x.text === "LEGAL REVIEW STAGE FAILED")); failLegal = false; ok("a legal step that failed is named as not checked");
   hold = 3000; const d = await call("/api/runs", { ...body, sourceKey: "sorter:script:3" }); await sleep(300); await stop(); hold = 0; await start();
