@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { textHash, toScript } from "@/lib/run-lines";
-import { alive, begin, MAX_ALIVE, NONE, refused, summary, type SourceMeta } from "@/lib/runs";
+import { alive, begin, MAX_ALIVE, NONE, ours, refused, summary, type SourceMeta } from "@/lib/runs";
 
 export const dynamic = "force-dynamic";
 
 const Body = z.object({
-  sourceKey: z.string().regex(/^[a-z0-9:_-]{3,100}$/i),
+  sourceKey: z.string().regex(/^sorter:[a-z0-9:_-]{1,93}$/i),
   kind: z.enum(["script", "cut"]),
   title: z.string().trim().min(1).max(200),
   state: z.string().trim().min(2).max(60),
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const stop = refused(req);
   if (stop) return stop;
-  const keys = new URL(req.url).searchParams.getAll("sourceKey").slice(0, 20);
+  const keys = new URL(req.url).searchParams.getAll("sourceKey").slice(0, 20).filter(ours);
   if (!keys.length) return no(400, "bad_request", "sourceKey is missing");
   const rows = await prisma.review.findMany({ where: { sourceKey: { in: keys } }, orderBy: { createdAt: "desc" }, take: 50 });
   return Response.json({ runs: rows.map(summary) }, { headers: NONE });

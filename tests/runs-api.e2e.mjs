@@ -2,14 +2,14 @@
  * Run: PG_BIN=/usr/lib/postgresql/16/bin node tests/runs-api.e2e.mjs   (after npm run build) */
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 const PG = process.env.PG_BIN ?? "/usr/lib/postgresql/16/bin", dir = mkdtempSync(join(tmpdir(), "ss-")), TOKEN = "test-token-test-token-test";
-const [PGP, AI, APP] = [55441, 55442, 55443], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let app, hold = 0, failLegal = false, calls = 0;
+const [PGP, AI, APP, PORTAL] = [55441, 55442, 55443, 55444], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let app, hold = 0, failLegal = false, calls = 0, rechecks = 0, lineChecks = 0;
 const answer = (sys) => {
   if (/script parser/i.test(sys)) return { entities: [{ name: "Daniel Doe", role: "suspect", allegations: [], labels: [] }], profanity: [], graphicContent: [], claims: [], locations: [], dates: [], timeline: [] };
   if (/defamation and media law/i.test(sys)) return [{ line: 1, text: "Daniel Doe is a murderer", person: "Daniel Doe", riskType: "defamation", severity: "high", reasoning: "Not convicted", saferRewrite: "Daniel Doe is charged with murder", counselReview: true, confidence: 0.9 }];
@@ -18,6 +18,9 @@ const answer = (sys) => {
 };
 const ai = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", async () => {
   calls++; await sleep(hold);
+  const reply = (content) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: "x", object: "chat.completion", created: 1, model: "fake", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(content) } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })); };
+  if (b.includes("media compliance expert")) { rechecks++; return reply({ originalSeverity: "high", newSeverity: "low", changed: true, reasoning: "The evidence names the charge.", recommendation: "Keep it." }); }
+  if (b.includes("SINGLE LINE CHANGE")) { lineChecks++; return reply({ legalFlags: [], policyFlags: [], verdict: "clear", summary: "Fine." }); }
   const sys = JSON.parse(b).messages.map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n").slice(0, 600);
   if (failLegal && /defamation and media law/i.test(sys)) { res.writeHead(400, { "content-type": "application/json" }); return res.end('{"error":{"message":"no"}}'); }
   res.writeHead(200, { "content-type": "application/json" });
@@ -25,12 +28,17 @@ const ai = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += 
 }); });
 const url = `postgresql://t@127.0.0.1:${PGP}/postgres`, psql = (...a) => execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-qAt", ...a], { encoding: "utf8" });
 const base = `http://127.0.0.1:${APP}`, call = async (path, body, headers = { authorization: `Bearer ${TOKEN}` }) => { const r = await fetch(base + path, { redirect: "manual", method: body ? "POST" : "GET", headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) }); return { code: r.status, json: await r.json().catch(() => null) }; };
-const start = async () => { app = spawn("node", [".next/standalone/server.js"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: dir, NODE_ENV: "production", PORT: String(APP), HOSTNAME: "127.0.0.1", DATABASE_URL: url, OPENROUTER_API_KEY: "fake", OPENROUTER_BASE_URL: `http://127.0.0.1:${AI}/v1`, SCRIPT_SHIELD_RUNS_TOKEN: TOKEN, DESK_LIST_TOKEN: TOKEN + "2", PORTAL_JWT_SECRET: "x".repeat(40), PORTAL_BASE_URL: "http://127.0.0.1:9" } }); for (let i = 0; i < 60; i++) { try { await fetch(base + "/api/runs"); return; } catch { await sleep(250); } } throw new Error("app did not start"); };
+const start = async () => { app = spawn("node", [".next/standalone/server.js"], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: dir, NODE_ENV: "production", PORT: String(APP), HOSTNAME: "127.0.0.1", DATABASE_URL: url, SCRIPT_SHIELD_AI: "openrouter", OPENROUTER_API_KEY: "fake", OPENROUTER_BASE_URL: `http://127.0.0.1:${AI}/v1`, SCRIPT_SHIELD_RUNS_TOKEN: TOKEN, PORTAL_INTERNAL_URL: `http://127.0.0.1:${PORTAL}`, DESK_LIST_TOKEN: TOKEN + "2", PORTAL_JWT_SECRET: "x".repeat(40), PORTAL_BASE_URL: "http://127.0.0.1:9" } }); for (let i = 0; i < 60; i++) { try { await fetch(base + "/api/runs"); return; } catch { await sleep(250); } } throw new Error("app did not start"); };
 const stop = () => new Promise((r) => { app.once("exit", r); app.kill("SIGKILL"); });
 const finish = async (id) => { for (let i = 0; i < 240; i++) { const { json } = await call(`/api/runs/${id}`); if (json.status !== "running") return json; await sleep(250); } throw new Error("never finished"); };
 const ok = (what) => console.log("ok  " + what);
 const body = { sourceKey: "sorter:script:1", kind: "script", title: "Test case", state: "Ohio", caseStatus: "charged", by: "t", segments: [{ id: "s1", text: "Daniel Doe is a murderer, the neighbours say." }, { id: "s2", text: "The court meets in May.", start_s: 5, end_s: 9 }] };
+/* Portal's "has this sign-in ended" answer, for the signed-in routes */
+const portal = createServer((_q, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"ended":false}'); });
+const signedIn = () => { const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"), data = `${b64({ alg: "HS256" })}.${b64({ kind: "script-reviewer-session", portalUserId: "p1", discordId: "1", appId: "script-reviewer", iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 })}`;
+  return { cookie: `script_shield_portal_session=${data}.${createHmac("sha256", "x".repeat(40)).update(data).digest("base64url")}` }; };
 try {
+  await new Promise((r) => portal.listen(PORTAL, "127.0.0.1", r));
   execFileSync(`${PG}/initdb`, ["-D", dir + "/d", "-U", "t", "-A", "trust"], { stdio: "ignore" });
   execFileSync(`${PG}/pg_ctl`, ["-D", dir + "/d", "-w", "-l", dir + "/log", "-o", `-p ${PGP} -c listen_addresses=127.0.0.1 -k ${dir}`, "start"], { stdio: "ignore" });
   /* the tables as they are live today, then our change, its undo and the change again */
@@ -58,6 +66,55 @@ try {
   const f = r.result.flags.find((x) => x.type === "legal" && x.person === "Daniel Doe");
   assert.equal(f.segmentId, "s1"); assert.equal(f.quote, "Daniel Doe is a murderer"); assert.equal(r.result.mustFix[0].segmentId, "s1");
   assert.equal(r.textHash, createHash("sha256").update(body.segments.map((s) => s.text).join("\n")).digest("hex")); ok("flags carry the segment, the exact words and the hash of what was checked");
+  /* R-3034: the reviewer's decisions */
+  const id = a.json.id, by = { name: "Kim", id: "sorter:7" }, post = (what, b, headers) => call(`/api/runs/${id}/${what}`, b, headers);
+  assert.ok(f.key); assert.equal(f.lineText.includes("Daniel Doe is a murderer"), true);
+  assert.deepEqual([r.result.dismissed, r.result.edits, r.result.originalRiskScore], [[], [], null]);
+  for (const [what, b] of [["dismiss", { key: f.key, reason: "False positive", by }], ["recheck", { key: f.key, evidence: "e", by }], ["line", { key: f.key, newText: "x", by }]]) {
+    assert.equal((await post(what, b, {})).code, 401);
+    assert.equal((await post(what, b, { authorization: `Bearer ${TOKEN}`, "x-forwarded-for": "1.2.3.4" })).code, 401);
+    psql("-c", `update reviews set "sourceKey"='other:1' where id='${id}'`);
+    assert.equal((await post(what, b)).code, 404); assert.equal((await call(`/api/runs/${id}`)).code, 404);
+    psql("-c", `update reviews set "sourceKey"=null where id='${id}'`);
+    assert.equal((await post(what, b)).code, 404);
+    psql("-c", `update reviews set "sourceKey"='sorter:script:1' where id='${id}'`);
+  }
+  assert.equal((await call("/api/runs", { ...body, sourceKey: "other:1" })).code, 400);
+  assert.equal(rechecks + lineChecks, 0);
+  ok("decisions need the token, from this machine, on a check FOIA Sorter started; anything else is refused");
+  assert.equal((await post("dismiss", { key: f.key, reason: "because", by })).code, 400);
+  assert.equal((await post("dismiss", { key: f.key, reason: "False positive" })).code, 400);
+  assert.equal((await post("dismiss", { key: "legal:9:zz", reason: "False positive", by })).code, 404);
+  const d1 = await post("dismiss", { key: f.key, reason: "False positive", note: "n", by });
+  const d2 = await post("dismiss", { key: f.key, reason: "Accepted risk", by: { name: "Lee", id: "sorter:8" } });
+  assert.equal(d1.code, 200); assert.equal(d2.json.result.dismissed.length, 1);
+  assert.deepEqual([d2.json.result.dismissed[0].by, d2.json.result.dismissed[0].reason], ["Kim", "False positive"]);
+  assert.equal(d2.json.result.originalRiskScore, 40); assert.ok(d2.json.riskScore < 40);
+  /* the signed-in results page reads and writes the same columns as before */
+  const theirs = (await call(`/api/reviews/${id}`, null, signedIn())).json;
+  assert.equal(theirs.dismissedFlags[0].key, f.key); assert.equal(theirs.dismissedFlags[0].displayName, "Kim");
+  const old = await call(`/api/reviews/${id}/dismiss`, { dismissed: theirs.dismissedFlags }, signedIn());
+  assert.equal(old.code, 200); assert.equal(old.json.riskScore, d2.json.riskScore);
+  const back = (await post("dismiss", { key: f.key, restore: true, by })).json;
+  assert.deepEqual([back.result.dismissed, back.riskScore, back.verdict], [[], 40, "borderline"]);
+  assert.equal((await post("dismiss", { key: f.key, restore: true, by })).code, 200);
+  ok("a finding is dismissed once with who and why, lowers the score, and restoring brings the first score back");
+  hold = 500; const [c1, c2] = await Promise.all([1, 2].map(() => post("recheck", { key: f.key, evidence: "The charge sheet.", by }))); hold = 0;
+  assert.equal(c1.json.newSeverity, "low"); assert.deepEqual(c1.json, c2.json); assert.equal(rechecks, 1);
+  assert.deepEqual((await call(`/api/runs/${id}`)).json.result.dismissed, []);
+  ok("a recheck pressed twice is one call and stores nothing");
+  const text = "Daniel Doe is charged with murder, the neighbours say.";
+  assert.equal((await post("line", { key: f.key, newText: text, accept: true, by })).code, 409);
+  hold = 500; const [t1, t2] = await Promise.all([1, 2].map(() => post("line", { key: f.key, newText: text, by }))); hold = 0;
+  assert.equal(t1.json.verdict, "clear"); assert.equal(t2.json.verdict, "clear"); assert.equal(lineChecks, 2);
+  const [s1, s2] = await Promise.all([1, 2].map(() => post("line", { key: f.key, newText: text, accept: true, by })));
+  assert.equal(s1.code, 200); assert.equal(s2.json.result.edits.length, 1);
+  const edit = s2.json.result.edits[0];
+  assert.deepEqual([edit.after, edit.by, edit.verdict, edit.line], [text, "Kim", "clear", 1]); assert.ok(edit.before.includes("is a murderer")); assert.ok(edit.at > 0);
+  assert.ok(s2.json.result.dismissed.some((d) => d.key === f.key && d.reason === "Already addressed"));
+  assert.equal((await call(`/api/reviews/${id}`, null, signedIn())).json.scriptEdits[0].newText, text);
+  ok("only a tested line is saved, once, with who and when, and its flags count as addressed");
+
   const n = calls; assert.equal((await call("/api/runs", body)).json.id, a.json.id); assert.equal(calls, n);
   const b2 = await call("/api/runs", { ...body, segments: [{ id: "s1", text: "Daniel Doe is charged." }] }); assert.notEqual(b2.json.id, a.json.id); await finish(b2.json.id);
   const list = (await call("/api/runs?sourceKey=sorter:script:1")).json.runs; assert.deepEqual(list.map((x) => x.id), [b2.json.id, a.json.id]); ok("the same text is not paid for twice; changed text is a new run; the list is newest first");
@@ -75,6 +132,6 @@ try {
   assert.ok((await call("/api/desk-list", null, { authorization: `Bearer ${TOKEN}2` })).json.length > 3); ok("the search list answers with its own token only");
   console.log("ALL OK");
 } finally {
-  if (app?.exitCode === null) app.kill("SIGKILL"); ai.close(); ai.closeAllConnections();
+  if (app?.exitCode === null) app.kill("SIGKILL"); portal.close(); portal.closeAllConnections(); ai.close(); ai.closeAllConnections();
   try { execFileSync(`${PG}/pg_ctl`, ["-D", dir + "/d", "-m", "immediate", "stop"], { stdio: "ignore" }); } catch {} rmSync(dir, { recursive: true, force: true });
 }

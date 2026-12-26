@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { detail, NONE, refused } from "@/lib/runs";
+import { detail, NONE, ours, refused } from "@/lib/runs";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +8,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const stop = refused(req);
   if (stop) return stop;
   const row = await prisma.review.findUnique({ where: { id: (await params).id } });
-  if (!row?.sourceKey) return Response.json({ error: "not_found" }, { status: 404, headers: NONE });
+  if (!row || !ours(row.sourceKey)) return Response.json({ error: "not_found" }, { status: 404, headers: NONE });
   return Response.json(detail(row), { headers: NONE });
 }

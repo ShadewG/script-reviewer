@@ -10,7 +10,7 @@ const PUBLIC_PATHS = new Set(["/auth/portal", "/favicon.ico", "/api/desk-list", 
 
 function isPublicPath(pathname: string) {
   if (PUBLIC_PATHS.has(pathname)) return true;
-  if (/^\/api\/runs\/[a-z0-9]{10,40}$/.test(pathname)) return true; // own token, this machine only (lib/runs.ts)
+  if (/^\/api\/runs\/[a-z0-9]{10,40}(\/(dismiss|recheck|line))?$/.test(pathname)) return true; // own token, this machine only (lib/runs.ts)
   if (pathname.startsWith("/_next/")) return true;
   if (pathname.startsWith("/generated/")) return true;
   return false;

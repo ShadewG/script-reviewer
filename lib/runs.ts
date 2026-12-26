@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { runPipeline } from "@/lib/pipeline/orchestrator";
 import type { CaseMetadata, FactCheckReport, LegalFlag, PolicyFlag, StageUpdate, SynthesisReport } from "@/lib/pipeline/types";
 import { placeFlag, type StoredSegment } from "@/lib/run-lines";
+import { flagKey } from "@/lib/flag-key";
 
 /** R-8202: Script Shield runs started from FOIA Sorter's Script tab. Only for a service on this machine with its own token
  *  (SCRIPT_SHIELD_RUNS_TOKEN); FOIA Sorter decides which person may start or read a run. No token set = off. */
@@ -18,6 +19,13 @@ const g = globalThis as unknown as { _runs?: Map<string, Map<number, string>> };
 /** Runs alive in this process. One that says "processing" but is not here was cut off by a restart. */
 export const alive = (g._runs ??= new Map());
 export const MAX_ALIVE = 3;
+/** The token may touch only reviews FOIA Sorter started. */
+export const ours = (sourceKey: string | null | undefined): boolean => !!sourceKey?.startsWith("sorter:");
+
+export interface Dismissal { key: string; reason: string; note?: string; at: number; userId?: string; displayName?: string }
+export interface LineEdit { lineNumber: number; originalText: string; newText: string; verdict: string; timestamp: number; userId?: string; displayName?: string }
+export const dismissals = (r: { dismissedFlags: unknown }) => (Array.isArray(r.dismissedFlags) ? r.dismissedFlags : []) as Dismissal[];
+export const lineEdits = (r: { scriptEdits: unknown }) => (Array.isArray(r.scriptEdits) ? r.scriptEdits : []) as LineEdit[];
 
 export function begin(id: string, script: string, metadata: CaseMetadata) {
   const steps = new Map<number, string>();
@@ -49,13 +57,17 @@ export function detail(r: Row) {
   if (base.status !== "done" || !report) return { ...base, progress, result: null };
   const place = (f: { line?: number; text?: string }) => placeFlag(r.scriptText, m?.segments ?? [], f);
   /* The pipeline finishes with a made-up middle score when one of these two steps fails. Say it, so nobody reads that as a pass. */
+  const lines = r.scriptText.split("\n");
+  /* a finding the person can act on: its name for dismissals, and the script line it is about */
+  const act = (kind: "legal" | "policy", f: { line?: number; text: string }) => ({
+    key: flagKey(kind, f.line, f.text), lineText: typeof f.line === "number" ? lines[f.line - 1] ?? null : null });
   const all = (r.legalFlags ?? report.legalFlags ?? []) as unknown as LegalFlag[], failedLegal = (f: LegalFlag) => f.text === "LEGAL REVIEW STAGE FAILED";
   const notChecked = [...(all.some(failedLegal) ? ["Legal wording"] : []), ...(/^Synthesis stage error/.test(report.summary) ? ["Summary"] : [])];
   const legal = all.filter((f) => !failedLegal(f)).map((f) => ({
-    type: "legal" as const, ...place(f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
+    type: "legal" as const, ...place(f), ...act("legal", f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
     person: f.person || null, risk: f.riskType, law: f.stateCitation || null, needsLawyer: !!f.counselReview, confidence: f.confidence }));
   const youtube = ((r.youtubeFlags ?? report.policyFlags ?? []) as unknown as PolicyFlag[]).map((f) => ({
-    type: "youtube" as const, ...place(f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
+    type: "youtube" as const, ...place(f), ...act("policy", f), text: f.text, severity: f.severity, reason: f.reasoning, rewrite: f.saferRewrite || null,
     policy: f.policyName, category: f.category, impact: f.impact }));
   const facts = ((r.factCheckData as unknown as FactCheckReport | null)?.findings ?? []).map((f) => ({
     type: "fact" as const, ...place({ line: f.line, text: f.claim }), text: f.claim, verdict: f.verdict, confidence: f.confidence,
@@ -63,6 +75,9 @@ export function detail(r: Row) {
   const edit = (e: { line?: number; original: string; suggested: string; reason: string }) => ({ ...place({ line: e.line, text: e.original }), original: e.original, suggested: e.suggested, reason: e.reason });
   return { ...base, progress, result: {
     notChecked,
+    dismissed: dismissals(r).map((d) => ({ key: d.key, reason: d.reason, note: d.note ?? null, by: d.displayName ?? null, at: d.at })),
+    originalRiskScore: r.originalRiskScore, originalVerdict: r.originalVerdict,
+    edits: lineEdits(r).map((e) => ({ line: e.lineNumber, before: e.originalText, after: e.newText, verdict: e.verdict, by: e.displayName ?? null, at: e.timestamp })),
     summary: report.summary, dashboard: report.riskDashboard, flags: [...legal, ...youtube, ...facts],
     mustFix: (report.criticalEdits ?? []).map(edit), shouldFix: (report.recommendedEdits ?? []).map(edit),
     context: report.edsaChecklist ?? [], warnings: (r.analysisWarnings as string[] | null) ?? report.analysisWarnings ?? [] } };

@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import type { LegalFlag, PolicyFlag } from "@/lib/pipeline/types";
+import { computeAdjustedScore } from "@/lib/dismiss-score";
+import { flagKey } from "@/lib/flag-key";
 
 export const dynamic = "force-dynamic";
 
@@ -8,86 +10,6 @@ interface DismissedEntry {
   key: string;
   reason: string;
   at: number;
-}
-
-/* Severity weights for score adjustment */
-const SEVERITY_WEIGHT: Record<string, number> = {
-  severe: 12,
-  high: 8,
-  medium: 4,
-  low: 2,
-};
-
-/* Impact multiplier for policy flags */
-const IMPACT_MULTIPLIER: Record<string, number> = {
-  removal_risk: 1.5,
-  age_restricted: 1.3,
-  no_ads: 1.2,
-  limited_ads: 1.0,
-  full_ads: 0.5,
-};
-
-function computeAdjustedScore(
-  originalScore: number,
-  legalFlags: LegalFlag[],
-  policyFlags: PolicyFlag[],
-  dismissedKeys: Set<string>,
-  flagKeyFn: (type: string, line: number | undefined | null, text: string) => string,
-): { riskScore: number; verdict: string } {
-  /* Calculate total weight of ALL flags */
-  let totalWeight = 0;
-  let dismissedWeight = 0;
-
-  for (const f of legalFlags) {
-    const w = SEVERITY_WEIGHT[f.severity] ?? 4;
-    const counselBonus = f.counselReview ? 4 : 0;
-    const flagW = w + counselBonus;
-    totalWeight += flagW;
-    if (dismissedKeys.has(flagKeyFn("legal", f.line, f.text))) {
-      dismissedWeight += flagW;
-    }
-  }
-
-  for (const f of policyFlags) {
-    const w = SEVERITY_WEIGHT[f.severity] ?? 4;
-    const mult = IMPACT_MULTIPLIER[f.impact] ?? 1;
-    const flagW = w * mult;
-    totalWeight += flagW;
-    if (dismissedKeys.has(flagKeyFn("policy", f.line, f.text))) {
-      dismissedWeight += flagW;
-    }
-  }
-
-  if (totalWeight === 0 || dismissedWeight === 0) {
-    return { riskScore: originalScore, verdict: deriveVerdict(originalScore) };
-  }
-
-  /* Reduce score proportionally to dismissed weight */
-  const reductionRatio = dismissedWeight / totalWeight;
-  const adjusted = Math.round(originalScore * (1 - reductionRatio));
-  const clamped = Math.max(0, Math.min(100, adjusted));
-
-  return { riskScore: clamped, verdict: deriveVerdict(clamped) };
-}
-
-function deriveVerdict(score: number): string {
-  if (score <= 30) return "publishable";
-  if (score <= 60) return "borderline";
-  return "not_publishable";
-}
-
-function simpleHash(text: string): string {
-  let hash = 0;
-  const str = text.slice(0, 120);
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash + char) | 0;
-  }
-  return Math.abs(hash).toString(36);
-}
-
-function flagKeyFn(type: string, line: number | undefined | null, text: string): string {
-  return `${type}:${line ?? "na"}:${simpleHash(text)}`;
 }
 
 /**
@@ -126,7 +48,7 @@ export async function POST(
 
   /* Compute adjusted score */
   const { riskScore, verdict } = dismissed.length > 0
-    ? computeAdjustedScore(originalRiskScore, legalFlags, policyFlags, dismissedKeys, flagKeyFn)
+    ? computeAdjustedScore(originalRiskScore, legalFlags, policyFlags, dismissedKeys, flagKey)
     : { riskScore: originalRiskScore, verdict: originalVerdict };
 
   /* Persist */
