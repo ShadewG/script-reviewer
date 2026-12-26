@@ -69,6 +69,7 @@ try {
   /* R-3034: the reviewer's decisions */
   const id = a.json.id, by = { name: "Kim", id: "sorter:7" }, post = (what, b, headers) => call(`/api/runs/${id}/${what}`, b, headers);
   assert.ok(f.key); assert.equal(f.lineText.includes("Daniel Doe is a murderer"), true);
+  assert.equal(f.line, 1); assert.deepEqual([r.originalRiskScore, r.originalVerdict], [null, null]);
   assert.deepEqual([r.result.dismissed, r.result.edits, r.result.originalRiskScore], [[], [], null]);
   for (const [what, b] of [["dismiss", { key: f.key, reason: "False positive", by }], ["recheck", { key: f.key, evidence: "e", by }], ["line", { key: f.key, newText: "x", by }]]) {
     assert.equal((await post(what, b, {})).code, 401);
@@ -90,6 +91,18 @@ try {
   assert.equal(d1.code, 200); assert.equal(d2.json.result.dismissed.length, 1);
   assert.deepEqual([d2.json.result.dismissed[0].by, d2.json.result.dismissed[0].reason], ["Kim", "False positive"]);
   assert.equal(d2.json.result.originalRiskScore, 40); assert.ok(d2.json.riskScore < 40);
+  const listed = (await call("/api/runs?sourceKey=sorter:script:1")).json.runs[0];
+  assert.deepEqual([listed.originalRiskScore, listed.originalVerdict], [40, "borderline"]);
+  /* a new reason takes the place of the one it names, or nothing happens */
+  const first = d2.json.result.dismissed[0], lee = { name: "Lee", id: "sorter:8" };
+  const stale = await post("dismiss", { key: f.key, reason: "Accepted risk", by: lee, replaces: first.at - 1 });
+  assert.equal(stale.code, 409); assert.equal((await call(`/api/runs/${id}`)).json.result.dismissed[0].by, "Kim");
+  const swap = await post("dismiss", { key: f.key, reason: "Cleared by counsel", by: lee, replaces: first.at });
+  assert.deepEqual([swap.code, swap.json.result.dismissed.length, swap.json.result.dismissed[0].by], [200, 1, "Lee"]);
+  assert.equal((await post("dismiss", { key: f.key, reason: "Accepted risk", by, replaces: first.at })).code, 409);
+  await post("dismiss", { key: f.key, restore: true, by });
+  assert.equal((await post("dismiss", { key: f.key, reason: "Accepted risk", by, replaces: swap.json.result.dismissed[0].at })).code, 409);
+  await post("dismiss", { key: f.key, reason: "False positive", note: "n", by });
   /* the signed-in results page reads and writes the same columns as before */
   const theirs = (await call(`/api/reviews/${id}`, null, signedIn())).json;
   assert.equal(theirs.dismissedFlags[0].key, f.key); assert.equal(theirs.dismissedFlags[0].displayName, "Kim");

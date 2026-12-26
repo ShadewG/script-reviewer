@@ -48,6 +48,8 @@ export function summary(r: Row) {
     status: r.status === "completed" ? "done" : r.status === "failed" || cut ? "failed" : "running",
     error: r.status === "failed" ? r.error ?? "The check failed." : cut ? "The check was cut off by a restart. Run it again." : null,
     verdict: r.verdict, riskScore: r.riskScore,
+    /* before anyone's dismissals (null until the first one): FOIA Sorter's list shows these */
+    originalRiskScore: r.originalRiskScore, originalVerdict: r.originalVerdict,
   };
 }
 
@@ -60,7 +62,7 @@ export function detail(r: Row) {
   const lines = r.scriptText.split("\n");
   /* a finding the person can act on: its name for dismissals, and the script line it is about */
   const act = (kind: "legal" | "policy", f: { line?: number; text: string }) => ({
-    key: flagKey(kind, f.line, f.text), lineText: typeof f.line === "number" ? lines[f.line - 1] ?? null : null });
+    key: flagKey(kind, f.line, f.text), line: f.line ?? null, lineText: typeof f.line === "number" ? lines[f.line - 1] ?? null : null });
   const all = (r.legalFlags ?? report.legalFlags ?? []) as unknown as LegalFlag[], failedLegal = (f: LegalFlag) => f.text === "LEGAL REVIEW STAGE FAILED";
   const notChecked = [...(all.some(failedLegal) ? ["Legal wording"] : []), ...(/^Synthesis stage error/.test(report.summary) ? ["Summary"] : [])];
   const legal = all.filter((f) => !failedLegal(f)).map((f) => ({
