@@ -9,7 +9,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 const PG = process.env.PG_BIN ?? "/usr/lib/postgresql/16/bin", dir = mkdtempSync(join(tmpdir(), "ss-")), TOKEN = "test-token-test-token-test";
 const [PGP, AI, APP, PORTAL] = [55441, 55442, 55443, 55444], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let app, hold = 0, failLegal = false, calls = 0, rechecks = 0, lineChecks = 0;
+let app, hold = 0, failLegal = false, calls = 0, rechecks = 0, lineChecks = 0, asks = 0;
 const answer = (sys) => {
   if (/analyzing a legal document/i.test(sys)) return { docType: "police_report", summary: "A charge sheet.", people: [], events: [], evidence: [], quotes: [{ text: "He was charged in May.", speaker: "Officer" }], verifiableFacts: [{ claim: "Daniel Doe was charged with murder", source: "p.1", confidence: "confirmed" }] };
   if (/script parser/i.test(sys)) return { entities: [{ name: "Daniel Doe", role: "suspect", allegations: [], labels: [] }], profanity: [], graphicContent: [], claims: [], locations: [], dates: [], timeline: [] };
@@ -20,6 +20,7 @@ const answer = (sys) => {
 const ai = createServer((req, res) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", async () => {
   calls++; await sleep(hold);
   const reply = (content) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: "x", object: "chat.completion", created: 1, model: "fake", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(content) } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })); };
+  if (b.includes("fact-checking assistant for a true crime")) { asks++; return res.writeHead(200, { "content-type": "text/event-stream" }), res.end(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "fake", choices: [{ index: 0, delta: { content: "It is on line 1." } }] })}\n\ndata: [DONE]\n\n`); }
   if (b.includes("media compliance expert")) { rechecks++; return reply({ originalSeverity: "high", newSeverity: "low", changed: true, reasoning: "The evidence names the charge.", recommendation: "Keep it." }); }
   if (b.includes("SINGLE LINE CHANGE")) { lineChecks++; return reply({ legalFlags: [], policyFlags: [], verdict: "clear", summary: "Fine." }); }
   const sys = JSON.parse(b).messages.map((m) => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n").slice(0, 600);
@@ -148,6 +149,30 @@ try {
   ok("documents are read, shown with their facts, part of what makes a check the same, and not read twice");
   failLegal = true; const c = await call("/api/runs", { ...body, sourceKey: "sorter:cut:2", kind: "cut" }); const cr = await finish(c.json.id);
   assert.deepEqual(cr.result.notChecked, ["Legal wording"]); assert.ok(!cr.result.flags.some((x) => x.text === "LEGAL REVIEW STAGE FAILED")); failLegal = false; ok("a legal step that failed is named as not checked");
+  /* R-3034: the optional fields, follow-up questions and checks made on the standalone page */
+  const det = { ...body, sourceKey: "sorter:script:11", videoTitle: "A title", thumbnailDesc: "A mugshot", footageTypes: ["Photos", "Bodycam"] };
+  const t = await call("/api/runs", det); assert.equal(t.code, 202); await finish(t.json.id);
+  assert.equal(psql("-c", `select "videoTitle" || '|' || "thumbnailDesc" || '|' || "footageTypes"::text from reviews where id='${t.json.id}'`).trim(), 'A title|A mugshot|["Bodycam", "Photos"]');
+  assert.equal((await call("/api/runs", { ...det, footageTypes: ["Bodycam", "Photos"] })).json.id, t.json.id);
+  const other = await call("/api/runs", { ...det, thumbnailDesc: "" }); assert.notEqual(other.json.id, t.json.id); await finish(other.json.id);
+  assert.equal((await call("/api/runs", { ...det, footageTypes: ["Drone"] })).code, 400); ok("video details are saved and are part of what makes a check the same");
+  psql("-c", `update reviews set status='failed', error='x', synthesis=null where id='${other.json.id}'`);
+  const kept = calls, res2 = await call("/api/runs", { ...det, thumbnailDesc: "", again: true }); assert.deepEqual([res2.json.id, res2.json.resumed], [other.json.id, true]);
+  assert.equal((await finish(other.json.id)).status, "done"); assert.ok(calls - kept < 4); ok("a failed check goes on from its finished steps");
+  const ask = (path, q) => call(`/api/runs/${path}/ask`, q);
+  assert.equal((await ask(t.json.id, { question: "Which line?" })).json.answer, "It is on line 1."); assert.equal(asks, 1);
+  assert.equal((await ask(t.json.id, { question: " " })).code, 400); assert.equal((await call(`/api/runs/${t.json.id}/ask`, { question: "q" }, {})).code, 401);
+  ok("a follow-up question about a finished check is answered");
+  const long = "The officers arrived at the house early in the morning. ".repeat(20), doc1 = "d".repeat(30);
+  psql("-c", `insert into reviews(id,"updatedAt","scriptText","caseState","caseStatus",status,"sourceUrl",synthesis,"riskScore",verdict) values ('aloneonedocxxx',now(),'short','Ohio','charged','completed','https://docs.google.com/document/d/${doc1}/edit','{"summary":"By link.","legalFlags":[],"policyFlags":[],"riskDashboard":{}}',11,'publishable'), ('alonetextxxxxx',now(),'${long}','Ohio','charged','completed',null,null,12,'borderline'), ('aloneotherxxxx',now(),'${long} More.','Ohio','charged','completed',null,null,13,'borderline')`);
+  const older = (b, h) => call("/api/runs/older", b, h);
+  assert.equal((await older({ docIds: [doc1] }, {})).code, 401);
+  const found = (await older({ docIds: [doc1], text: long.replaceAll(". ", ".\n") })).json.runs;
+  assert.deepEqual(found.map((x) => [x.id, x.matched]).sort(), [["aloneonedocxxx", "doc"], ["alonetextxxxxx", "text"]]);
+  assert.equal((await older({ docIds: [doc1], id: "aloneonedocxxx" })).json.result.summary, "By link.");
+  assert.equal((await older({ docIds: [doc1], id: "aloneotherxxxx" })).code, 404); assert.equal((await older({ text: "short" })).json.runs.length, 0);
+  assert.equal((await call("/api/runs/aloneonedocxxx")).code, 404);
+  ok("checks made on the standalone page are listed only when they are certainly this script");
   hold = 3000; const d = await call("/api/runs", { ...body, sourceKey: "sorter:script:3" }); await sleep(300); await stop(); hold = 0; await start();
   const dr = (await call(`/api/runs/${d.json.id}`)).json; assert.equal(dr.status, "failed"); assert.match(dr.error, /restart/);
   const e = await call("/api/runs", { ...body, sourceKey: "sorter:script:3" }); assert.equal(e.json.reused, false); await finish(e.json.id); ok("a run cut off by a restart says so and can be started again");

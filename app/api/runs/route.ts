@@ -6,6 +6,7 @@ import { DocInput, docRefs, MAX_DOC_CHARS, sameDocs } from "@/lib/run-documents"
 
 export const dynamic = "force-dynamic";
 
+const FOOTAGE_TYPES = ["Bodycam", "911 Calls", "Court Footage", "Interrogation", "Surveillance", "News Clips", "Photos", "Reenactment"] as const;
 const Body = z.object({
   sourceKey: z.string().regex(/^sorter:[a-z0-9:_-]{1,93}$/i),
   kind: z.enum(["script", "cut"]),
@@ -18,6 +19,10 @@ const Body = z.object({
   again: z.boolean().default(false), // true = run even when the same text was already checked
   segments: z.array(z.object({ id: z.string().min(1).max(100), text: z.string().max(20_000), start_s: z.number().min(0).nullish(), end_s: z.number().min(0).nullish() })).min(1).max(5000),
   documents: z.array(DocInput).max(30).default([]), // supporting documents (R-3034)
+  /* the standalone form's optional fields (R-3034) */
+  videoTitle: z.string().trim().max(200).default(""),
+  thumbnailDesc: z.string().trim().max(500).default(""),
+  footageTypes: z.array(z.enum(FOOTAGE_TYPES)).max(FOOTAGE_TYPES.length).default([]),
 });
 const MAX_CHARS = 300_000;
 const no = (status: number, error: string, detail?: string) => Response.json({ error, detail }, { status, headers: NONE });
@@ -39,17 +44,29 @@ export async function POST(req: Request) {
   const docs = b.mode === "monetization_only" ? [] : b.documents, refs = docRefs(docs);
   const hash = textHash(b.segments);
   const earlier = await prisma.review.findMany({ where: { sourceKey: b.sourceKey }, orderBy: { createdAt: "desc" }, take: 20 });
-  const same = earlier.find((r) => { const m = r.sourceMeta as unknown as SourceMeta | null; return m?.hash === hash && m.mode === b.mode && sameDocs(m.docs, refs) && r.caseState === b.state && r.caseStatus === b.caseStatus && r.hasMinors === b.hasMinors && summary(r).status !== "failed"
+  const footage = [...new Set(b.footageTypes)].sort(), videoTitle = b.videoTitle || b.title;
+  const asked = (r: (typeof earlier)[number]) => { const m = r.sourceMeta as unknown as SourceMeta | null; return m?.hash === hash && m.mode === b.mode && sameDocs(m.docs, refs) && r.caseState === b.state && r.caseStatus === b.caseStatus && r.hasMinors === b.hasMinors
+    && (r.thumbnailDesc ?? "") === b.thumbnailDesc && [...(Array.isArray(r.footageTypes) ? (r.footageTypes as string[]) : [])].sort().join() === footage.join()
+    && (r.videoTitle ?? r.scriptTitle) === videoTitle; };
+  const same = earlier.find((r) => asked(r) && summary(r).status !== "failed"
     /* a check that could not read one of its documents is not the answer for them */
-    && (r.status !== "completed" || storedDocs(r).length >= refs.length); });
+    && (r.status !== "completed" || storedDocs(r).length >= refs.length));
   /* a running one is never started twice, not even with again */
   if (same && (!b.again || alive.has(same.id))) return Response.json({ ...summary(same), reused: true }, { headers: NONE });
   if (alive.size >= MAX_ALIVE) return no(429, "busy", "Three checks are running. Try again in a few minutes.");
+  const metadata = { state: b.state, caseStatus: b.caseStatus, hasMinors: b.hasMinors, footageTypes: footage, videoTitle, thumbnailDesc: b.thumbnailDesc || undefined, analysisMode: b.mode };
+  /* the newest check of this source failed with these very inputs: go on from its finished steps, as the results page's Retry does */
+  const last = earlier[0];
+  if (!same && last && asked(last) && summary(last).status === "failed") {
+    const review = await prisma.review.update({ where: { id: last.id }, data: { status: "processing", error: null } });
+    begin(review.id, review.scriptText, metadata, docs.length ? { docs, refs, known: earlier.flatMap(storedDocs) } : undefined);
+    return Response.json({ ...summary(review), reused: false, resumed: true }, { status: 202, headers: NONE });
+  }
   const meta: SourceMeta = { hash, kind: b.kind, by: b.by ?? null, mode: b.mode, segments, ...(refs.length ? { docs: refs } : {}) };
   const review = await prisma.review.create({ data: {
-    scriptTitle: b.title, videoTitle: b.title, scriptText: script, caseState: b.state, caseStatus: b.caseStatus, hasMinors: b.hasMinors, footageTypes: [],
+    scriptTitle: b.title, videoTitle, thumbnailDesc: b.thumbnailDesc || null, scriptText: script, caseState: b.state, caseStatus: b.caseStatus, hasMinors: b.hasMinors, footageTypes: footage,
     status: "processing", sourceKey: b.sourceKey, sourceMeta: meta as never } });
-  begin(review.id, script, { state: b.state, caseStatus: b.caseStatus, hasMinors: b.hasMinors, footageTypes: [], videoTitle: b.title, analysisMode: b.mode },
+  begin(review.id, script, metadata,
     docs.length ? { docs, refs, known: earlier.flatMap(storedDocs) } : undefined);
   return Response.json({ ...summary(review), reused: false }, { status: 202, headers: NONE });
 }
