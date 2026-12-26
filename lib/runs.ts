@@ -113,6 +113,9 @@ export function detail(r: Row) {
     edits: lineEdits(r).map((e) => ({ line: e.lineNumber, before: e.originalText, after: e.newText, verdict: e.verdict, by: e.displayName ?? null, at: e.timestamp })),
     summary: report.summary, dashboard: report.riskDashboard, flags: [...legal, ...youtube, ...facts],
     mustFix: (report.criticalEdits ?? []).map(edit), shouldFix: (report.recommendedEdits ?? []).map(edit),
+    /* the optional details it was checked with, so the Script page can show them again in any browser */
+    details: { videoTitle: r.videoTitle && r.videoTitle !== r.scriptTitle ? r.videoTitle : "", thumbnailDesc: r.thumbnailDesc ?? "",
+      footageTypes: Array.isArray(r.footageTypes) ? (r.footageTypes as string[]) : [] },
     documents, people: peopleView(r.parsedEntities, r.researchData, (line, text) => place({ line, text })), research: researchView(r.researchData),
     context: report.edsaChecklist ?? [], warnings: (r.analysisWarnings as string[] | null) ?? report.analysisWarnings ?? [] } };
 }

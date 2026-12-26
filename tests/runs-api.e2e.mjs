@@ -153,6 +153,7 @@ try {
   const det = { ...body, sourceKey: "sorter:script:11", videoTitle: "A title", thumbnailDesc: "A mugshot", footageTypes: ["Photos", "Bodycam"] };
   const t = await call("/api/runs", det); assert.equal(t.code, 202); await finish(t.json.id);
   assert.equal(psql("-c", `select "videoTitle" || '|' || "thumbnailDesc" || '|' || "footageTypes"::text from reviews where id='${t.json.id}'`).trim(), 'A title|A mugshot|["Bodycam", "Photos"]');
+  assert.deepEqual((await call(`/api/runs/${t.json.id}`)).json.result.details, { videoTitle: "A title", thumbnailDesc: "A mugshot", footageTypes: ["Bodycam", "Photos"] });
   assert.equal((await call("/api/runs", { ...det, footageTypes: ["Bodycam", "Photos"] })).json.id, t.json.id);
   const other = await call("/api/runs", { ...det, thumbnailDesc: "" }); assert.notEqual(other.json.id, t.json.id); await finish(other.json.id);
   assert.equal((await call("/api/runs", { ...det, footageTypes: ["Drone"] })).code, 400); ok("video details are saved and are part of what makes a check the same");
