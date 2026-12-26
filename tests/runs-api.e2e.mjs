@@ -167,10 +167,10 @@ try {
   psql("-c", `insert into reviews(id,"updatedAt","scriptText","caseState","caseStatus",status,"sourceUrl",synthesis,"riskScore",verdict) values ('aloneonedocxxx',now(),'short','Ohio','charged','completed','https://docs.google.com/document/d/${doc1}/edit','{"summary":"By link.","legalFlags":[],"policyFlags":[],"riskDashboard":{}}',11,'publishable'), ('alonetextxxxxx',now(),'${long}','Ohio','charged','completed',null,null,12,'borderline'), ('aloneotherxxxx',now(),'${long} More.','Ohio','charged','completed',null,null,13,'borderline')`);
   const older = (b, h) => call("/api/runs/older", b, h);
   assert.equal((await older({ docIds: [doc1] }, {})).code, 401);
-  const found = (await older({ docIds: [doc1], text: long.replaceAll(". ", ".\n") })).json.runs;
+  const found = (await older({ docIds: [doc1], texts: ["Something else entirely.", long.replaceAll(". ", ".\n")] })).json.runs;
   assert.deepEqual(found.map((x) => [x.id, x.matched]).sort(), [["aloneonedocxxx", "doc"], ["alonetextxxxxx", "text"]]);
   assert.equal((await older({ docIds: [doc1], id: "aloneonedocxxx" })).json.result.summary, "By link.");
-  assert.equal((await older({ docIds: [doc1], id: "aloneotherxxxx" })).code, 404); assert.equal((await older({ text: "short" })).json.runs.length, 0);
+  assert.equal((await older({ docIds: [doc1], id: "aloneotherxxxx" })).code, 404); assert.equal((await older({ texts: ["short"] })).json.runs.length, 0);
   assert.equal((await call("/api/runs/aloneonedocxxx")).code, 404);
   ok("checks made on the standalone page are listed only when they are certainly this script");
   hold = 3000; const d = await call("/api/runs", { ...body, sourceKey: "sorter:script:3" }); await sleep(300); await stop(); hold = 0; await start();
