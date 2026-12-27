@@ -62,11 +62,25 @@ export function begin(id: string, script: string, metadata: CaseMetadata, eviden
 type Row = NonNullable<Awaited<ReturnType<typeof prisma.review.findUnique>>>;
 const meta = (r: Row) => r.sourceMeta as unknown as SourceMeta;
 
+/** R-3034: what a list says about a finished check: how many lines have an open legal or YouTube finding or a
+ *  contradicted fact. A finding with no line counts as one. null: not finished, or a step crashed. */
+export function riskyLines(r: Pick<Row, "status" | "synthesis" | "legalFlags" | "youtubeFlags" | "factCheckData" | "dismissedFlags" | "analysisWarnings">): number | null {
+  const report = r.synthesis as unknown as SynthesisReport | null;
+  if (r.status !== "completed" || !report || unchecked(r).length) return null;
+  const gone = new Set(dismissals(r).map((d) => d.key));
+  const open = [
+    ...((r.legalFlags ?? report.legalFlags ?? []) as unknown as LegalFlag[]).filter((f) => !gone.has(flagKey("legal", f.line, f.text))),
+    ...((r.youtubeFlags ?? report.policyFlags ?? []) as unknown as PolicyFlag[]).filter((f) => !gone.has(flagKey("policy", f.line, f.text))),
+    ...((r.factCheckData as unknown as FactCheckReport | null)?.findings ?? []).filter((f) => f.verdict === "contradicted"),
+  ] as { line?: number }[];
+  return new Set(open.map((f, i) => f.line ?? `whole ${i}`)).size;
+}
+
 export function summary(r: Row) {
   const steps = alive.get(r.id), cut = r.status === "processing" && !steps;
   const v = shown(r);
   return {
-    notChecked: v.notChecked,
+    notChecked: v.notChecked, riskyLines: riskyLines(r),
     id: r.id, sourceKey: r.sourceKey, kind: meta(r)?.kind ?? null, mode: meta(r)?.mode ?? null, textHash: meta(r)?.hash ?? null,
     title: r.scriptTitle, by: meta(r)?.by ?? null, startedAt: r.createdAt, updatedAt: r.updatedAt,
     status: r.status === "completed" ? "done" : r.status === "failed" || cut ? "failed" : "running",

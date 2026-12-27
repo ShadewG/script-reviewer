@@ -19,7 +19,7 @@ export function unchecked(r: Row): string[] {
   return parts;
 }
 
-export const notCheckedText = (parts: string[]) => `Not checked: the ${parts.join(" and ")} step${parts.length > 1 ? "s" : ""} did not finish, so there is no verdict.`;
+export const notCheckedText = (parts: string[]) => `Not checked: the ${parts.join(" and ")} step${parts.length > 1 ? "s" : ""} did not finish. Run the check again.`;
 
 /** The row as it may be shown. No check shows an overall verdict or score: measured against what we published they were
  *  not reliable, so the flagged lines are the answer (R-3034). Stored rows stay as they are.

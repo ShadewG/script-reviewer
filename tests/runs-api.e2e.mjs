@@ -64,7 +64,7 @@ try {
   hold = 400; const a = await call("/api/runs", body); assert.equal(a.code, 202); assert.equal(a.json.status, "running");
   const twice = await call("/api/runs", { ...body, again: true }); assert.equal(twice.json.id, a.json.id); assert.equal(twice.json.reused, true);
   const mid = (await call(`/api/runs/${a.json.id}`)).json; assert.equal(mid.progress.length, 5); assert.equal(mid.result, null); ok("a start answers at once, shows its steps, and a double press starts one run");
-  const r = await finish(a.json.id); hold = 0; assert.equal(r.status, "done"); assert.deepEqual(r.result.notChecked, []);
+  const r = await finish(a.json.id); hold = 0; assert.equal(r.status, "done"); assert.deepEqual(r.result.notChecked, []); assert.ok(r.riskyLines >= 1);
   const f = r.result.flags.find((x) => x.type === "legal" && x.person === "Daniel Doe");
   assert.equal(f.segmentId, "s1"); assert.equal(f.quote, "Daniel Doe is a murderer"); assert.equal(r.result.mustFix[0].segmentId, "s1");
   assert.equal(r.textHash, createHash("sha256").update(body.segments.map((s) => s.text).join("\n")).digest("hex")); ok("flags carry the segment, the exact words and the hash of what was checked");
@@ -96,7 +96,7 @@ try {
   assert.deepEqual([d2.json.riskScore, d2.json.verdict, d2.json.result.originalRiskScore], [null, null, null]);
   const lowered = stored(); assert.ok(Number(lowered.split("|")[0]) < 40, lowered);
   const listed = (await call("/api/runs?sourceKey=sorter:script:1")).json.runs[0];
-  assert.deepEqual([listed.originalRiskScore, listed.originalVerdict, listed.verdict], [null, null, null]);
+  assert.deepEqual([listed.originalRiskScore, listed.originalVerdict, listed.verdict], [null, null, null]); assert.equal(typeof listed.riskyLines, "number");
   /* a new reason takes the place of the one it names, or nothing happens */
   const first = d2.json.result.dismissed[0], lee = { name: "Lee", id: "sorter:8" };
   const stale = await post("dismiss", { key: f.key, reason: "Accepted risk", by: lee, replaces: first.at - 1 });
@@ -173,7 +173,7 @@ try {
   const older = (b, h) => call("/api/runs/older", b, h);
   assert.equal((await older({ docIds: [doc1] }, {})).code, 401);
   const found = (await older({ docIds: [doc1], texts: ["Something else entirely.", long.replaceAll(". ", ".\n")] })).json.runs;
-  assert.deepEqual(found.map((x) => [x.id, x.matched]).sort(), [["aloneonedocxxx", "doc"], ["alonetextxxxxx", "text"]]);
+  assert.deepEqual(found.map((x) => [x.id, x.matched]).sort(), [["aloneonedocxxx", "doc"], ["alonetextxxxxx", "text"]]); assert.equal(found.find((x) => x.id === "aloneonedocxxx").riskyLines, 0);
   assert.equal((await older({ docIds: [doc1], id: "aloneonedocxxx" })).json.result.summary, "By link.");
   assert.equal((await older({ docIds: [doc1], id: "aloneotherxxxx" })).code, 404); assert.equal((await older({ texts: ["short"] })).json.runs.length, 0);
   assert.equal((await call("/api/runs/aloneonedocxxx")).code, 404);
