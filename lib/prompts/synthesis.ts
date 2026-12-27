@@ -83,12 +83,13 @@ INSTRUCTIONS:
    - Include ONLY 0-5 useful but non-blocking improvements.
    - Omit low-value nitpicks and repeated variants of the same issue.
 7. If there is no clear evidence of likely demonetization/removal, set monetization to full_ads and use publishable or borderline only if serious legal issues remain.
+8. The summary is read by the team, and no overall verdict or score is shown to them. In "summary", say what the main problems are and where. Do not say whether the script or video is publishable, safe, ready or likely eligible to publish, do not say publication should wait or be held, and give no score or overall rating. The "verdict" and "riskScore" fields are still filled in.
 
 Return this EXACT JSON structure:
 {
   "verdict": "publishable|borderline|not_publishable",
   "riskScore": 0-100,
-  "summary": "2-3 sentence overall assessment",
+  "summary": "2-3 sentences: the main problems and where they are, no overall verdict",
   "riskDashboard": {
     "communityGuidelines": "low|medium|high",
     "ageRestriction": "low|medium|high",
