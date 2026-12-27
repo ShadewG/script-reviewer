@@ -51,9 +51,7 @@ ${review.scriptText}
 ${buildDocContext(docs)}
 
 === ANALYSIS SUMMARY ===
-${unchecked(review).length ? notCheckedText(unchecked(review)) : `Verdict: ${synthesis?.verdict ?? review.verdict}
-Risk Score: ${synthesis?.riskScore ?? review.riskScore}
-${(synthesis?.summary as string) ?? ""}`}
+${unchecked(review).length ? notCheckedText(unchecked(review)) : (synthesis?.summary as string) ?? ""}
 
 === LEGAL FLAGS (${legalFlags.length}) ===
 ${legalFlags.slice(0, 20).map((f, i) => `${i + 1}. [${f.severity}] Line ${f.line ?? "?"}: ${f.reasoning}`).join("\n")}

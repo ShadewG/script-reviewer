@@ -17,13 +17,6 @@ interface ReviewListItem {
   notChecked?: string[];
 }
 
-function verdictColor(v: string | null) {
-  if (v === "publishable") return "var(--green)";
-  if (v === "borderline") return "var(--yellow)";
-  if (v === "not_publishable") return "var(--red)";
-  return "var(--text-dim)";
-}
-
 function statusBadge(s: string) {
   if (s === "completed") return { color: "var(--green)", label: "DONE" };
   if (s === "processing") return { color: "var(--yellow)", label: "RUNNING" };
@@ -37,7 +30,6 @@ export default function ReviewsPage() {
   const [reviews, setReviews] = useState<ReviewListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [verdictFilter, setVerdictFilter] = useState<string>("all");
   const [stateFilter, setStateFilter] = useState<string>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -86,11 +78,10 @@ export default function ReviewsPage() {
 
   const filtered = useMemo(() => {
     return reviews.filter((r) => {
-      if (verdictFilter !== "all" && r.verdict !== verdictFilter) return false;
       if (stateFilter !== "all" && r.caseState !== stateFilter) return false;
       return true;
     });
-  }, [reviews, verdictFilter, stateFilter]);
+  }, [reviews, stateFilter]);
 
   return (
     <div className="min-h-screen p-4 max-w-6xl mx-auto">
@@ -132,19 +123,6 @@ export default function ReviewsPage() {
       {/* Filters */}
       <div className="flex gap-3 mb-4 flex-wrap">
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-[var(--text-dim)] uppercase tracking-wider">Verdict:</span>
-          <select
-            value={verdictFilter}
-            onChange={(e) => setVerdictFilter(e.target.value)}
-            className="text-xs"
-          >
-            <option value="all">All</option>
-            <option value="publishable">Publishable</option>
-            <option value="borderline">Borderline</option>
-            <option value="not_publishable">Not Publishable</option>
-          </select>
-        </div>
-        <div className="flex items-center gap-2">
           <span className="text-[10px] text-[var(--text-dim)] uppercase tracking-wider">State:</span>
           <select
             value={stateFilter}
@@ -184,13 +162,12 @@ export default function ReviewsPage() {
       {!loading && !error && filtered.length > 0 && (
         <div className="border border-[var(--border)] bg-[var(--bg-surface)] overflow-hidden">
           {/* Table header */}
-          <div className="grid grid-cols-[1fr_120px_100px_80px_80px_60px] gap-3 px-4 py-2.5 border-b border-[var(--border)] text-[10px] text-[var(--text-dim)] uppercase tracking-wider bg-[var(--bg)]">
+          <div className="grid grid-cols-[1fr_120px_100px_80px_100px] gap-3 px-4 py-2.5 border-b border-[var(--border)] text-[10px] text-[var(--text-dim)] uppercase tracking-wider bg-[var(--bg)]">
             <span>Title</span>
             <span>Date</span>
             <span>State</span>
             <span>Status</span>
-            <span>Verdict</span>
-            <span className="text-right">Risk</span>
+            <span>Check</span>
           </div>
 
           {filtered.map((review) => {
@@ -202,7 +179,7 @@ export default function ReviewsPage() {
                 onClick={() => {
                   if (!isEditing) router.push(`/results?id=${review.id}`);
                 }}
-                className="grid grid-cols-[1fr_120px_100px_80px_80px_60px] gap-3 px-4 py-3 border-t border-[var(--border)] cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
+                className="grid grid-cols-[1fr_120px_100px_80px_100px] gap-3 px-4 py-3 border-t border-[var(--border)] cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 {isEditing ? (
                   <input
@@ -243,18 +220,8 @@ export default function ReviewsPage() {
                 >
                   {badge.label}
                 </span>
-                <span
-                  className="text-xs uppercase font-bold self-center"
-                  style={{ color: verdictColor(review.verdict) }}
-                >
-                  {review.notChecked?.length ? "not checked" : review.verdict ? review.verdict.replaceAll("_", " ") : "--"}
-                </span>
-                <span className="text-right self-center">
-                  {review.riskScore != null ? (
-                    <span className="text-sm text-[var(--text-bright)]">{review.riskScore}</span>
-                  ) : (
-                    <span className="text-xs text-[var(--text-dim)]">--</span>
-                  )}
+                <span className="text-xs uppercase font-bold self-center text-[var(--yellow)]">
+                  {review.notChecked?.length ? "not checked" : ""}
                 </span>
               </div>
             );

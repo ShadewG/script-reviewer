@@ -92,9 +92,11 @@ try {
   const d2 = await post("dismiss", { key: f.key, reason: "Accepted risk", by: { name: "Lee", id: "sorter:8" } });
   assert.equal(d1.code, 200); assert.equal(d2.json.result.dismissed.length, 1);
   assert.deepEqual([d2.json.result.dismissed[0].by, d2.json.result.dismissed[0].reason], ["Kim", "False positive"]);
-  assert.equal(d2.json.result.originalRiskScore, 40); assert.ok(d2.json.riskScore < 40);
+  const stored = () => psql("-c", `select "riskScore" || '|' || verdict from reviews where id='${id}'`).trim();
+  assert.deepEqual([d2.json.riskScore, d2.json.verdict, d2.json.result.originalRiskScore], [null, null, null]);
+  const lowered = stored(); assert.ok(Number(lowered.split("|")[0]) < 40, lowered);
   const listed = (await call("/api/runs?sourceKey=sorter:script:1")).json.runs[0];
-  assert.deepEqual([listed.originalRiskScore, listed.originalVerdict], [40, "borderline"]);
+  assert.deepEqual([listed.originalRiskScore, listed.originalVerdict, listed.verdict], [null, null, null]);
   /* a new reason takes the place of the one it names, or nothing happens */
   const first = d2.json.result.dismissed[0], lee = { name: "Lee", id: "sorter:8" };
   const stale = await post("dismiss", { key: f.key, reason: "Accepted risk", by: lee, replaces: first.at - 1 });
@@ -109,9 +111,9 @@ try {
   const theirs = (await call(`/api/reviews/${id}`, null, signedIn())).json;
   assert.equal(theirs.dismissedFlags[0].key, f.key); assert.equal(theirs.dismissedFlags[0].displayName, "Kim");
   const old = await call(`/api/reviews/${id}/dismiss`, { dismissed: theirs.dismissedFlags }, signedIn());
-  assert.equal(old.code, 200); assert.equal(old.json.riskScore, d2.json.riskScore);
+  assert.equal(old.code, 200); assert.equal(old.json.riskScore, null); assert.equal(stored(), lowered);
   const back = (await post("dismiss", { key: f.key, restore: true, by })).json;
-  assert.deepEqual([back.result.dismissed, back.riskScore, back.verdict], [[], 40, "borderline"]);
+  assert.deepEqual([back.result.dismissed, back.verdict, stored()], [[], null, "40|borderline"]);
   assert.equal((await post("dismiss", { key: f.key, restore: true, by })).code, 200);
   ok("a finding is dismissed once with who and why, lowers the score, and restoring brings the first score back");
   hold = 500; const [c1, c2] = await Promise.all([1, 2].map(() => post("recheck", { key: f.key, evidence: "The charge sheet.", by }))); hold = 0;
@@ -192,13 +194,13 @@ try {
   crash("finefallbackxxxx", "'sorter:script:20'", `"summary":"Fine."`, '["Legal review fallback: GPT only."]');
   const nc = (await call("/api/runs?sourceKey=sorter:script:20")).json.runs, of = (l, rid) => l.find((x) => x.id === rid);
   assert.deepEqual([of(nc, "crashedsummaryxx").verdict, of(nc, "crashedsummaryxx").riskScore, of(nc, "crashedsummaryxx").notChecked], [null, null, ["Summary"]]);
-  assert.deepEqual([of(nc, "finefallbackxxxx").verdict, of(nc, "finefallbackxxxx").riskScore], ["borderline", 50]);
+  assert.deepEqual([of(nc, "finefallbackxxxx").verdict, of(nc, "finefallbackxxxx").riskScore, of(nc, "finefallbackxxxx").notChecked], [null, null, []]);
   const site = async (path) => (await call(path, null, signedIn())).json;
   const ncHistory = await site("/api/reviews"), ncOne = await site("/api/reviews/crashedyoutubexx");
   assert.deepEqual([of(ncHistory, "crashedyoutubexx").verdict, of(ncHistory, "crashedyoutubexx").riskScore, of(ncHistory, "crashedyoutubexx").synthesis], [null, null, undefined]);
   assert.deepEqual([ncOne.verdict, ncOne.riskScore, ncOne.synthesis.verdict, ncOne.synthesis.riskDashboard, ncOne.notChecked], [null, null, null, null, ["YouTube rules"]]);
   assert.equal(psql("-c", `select verdict || '|' || "riskScore" from reviews where id='crashedyoutubexx'`).trim(), "borderline|50");
-  ok("a crashed check shows no verdict or score anywhere, and its stored row is untouched");
+  ok("no check shows a verdict or score, a crashed one says so, and stored rows are untouched");
   console.log("ALL OK");
 } finally {
   if (app?.exitCode === null) app.kill("SIGKILL"); portal.close(); portal.closeAllConnections(); ai.close(); ai.closeAllConnections();

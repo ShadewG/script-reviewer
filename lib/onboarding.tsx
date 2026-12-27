@@ -32,8 +32,8 @@ const HOMEPAGE_STEPS: Step[] = [
 const RESULTS_STEPS: Step[] = [
   {
     target: "[data-tour='verdict-banner']",
-    title: "Verdict & Risk Score",
-    body: "The overall verdict (publishable / borderline / not publishable) and risk score. Based on combined legal and policy analysis.",
+    title: "Summary",
+    body: "What the check found. The flagged lines are in the tabs below.",
   },
   {
     target: "[data-tour='tabs']",

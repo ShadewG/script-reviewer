@@ -194,12 +194,6 @@ interface ReviewData {
   error: string | null;
 }
 
-function verdictColor(v: string) {
-  if (v === "publishable") return "var(--green)";
-  if (v === "borderline") return "var(--yellow)";
-  return "var(--red)";
-}
-
 function riskColor(r: string) {
   if (r === "low" || r === "full_ads") return "var(--green)";
   if (r === "medium" || r === "limited_ads") return "var(--yellow)";
@@ -224,12 +218,7 @@ function formatReportText(data: ReviewData): string {
   lines.push("");
 
   if (report) {
-    if (data.notChecked?.length) lines.push("VERDICT: NOT CHECKED");
-    else {
-      lines.push(`VERDICT: ${report.verdict.replaceAll("_", " ").toUpperCase()}`);
-      lines.push(`RISK SCORE: ${report.riskScore}/100`);
-    }
-    lines.push("");
+    if (data.notChecked?.length) lines.push("NOT CHECKED", "");
     lines.push(report.summary);
     lines.push("");
 
@@ -938,7 +927,7 @@ function ResultsContent() {
   }, [id, resuming]);
 
   /* ── Dismissed flags ── */
-  const { isDismissed, getDismissal, dismiss, restore, dismissedCount, adjustedScore } = useDismissedFlags(id ?? "");
+  const { isDismissed, getDismissal, dismiss, restore, dismissedCount } = useDismissedFlags(id ?? "");
 
   /* ── Derived data (stable references via useMemo) ── */
   const report = data?.synthesis ?? null;
@@ -1113,17 +1102,8 @@ function ResultsContent() {
   }, [allPolicyFlags]);
 
   /* Risk score bar color */
-  const riskBarColor = (score: number) => {
-    if (score <= 30) return "var(--green)";
-    if (score <= 60) return "var(--yellow)";
-    if (score <= 80) return "var(--amber)";
-    return "var(--red)";
-  };
 
   /* Use adjusted score when flags have been dismissed */
-  const displayScore = adjustedScore?.riskScore ?? report?.riskScore ?? 0;
-  const displayVerdict = adjustedScore?.verdict ?? report?.verdict ?? "borderline";
-  const hasScoreAdjustment = adjustedScore != null && adjustedScore.riskScore !== adjustedScore.originalRiskScore;
 
   /* Derive riskDashboard dynamically from non-dismissed flags */
   const activeDashboard = useMemo(() => {
@@ -1352,44 +1332,10 @@ function ResultsContent() {
         </div>
       )}
 
-      {/* Verdict Banner */}
+      {/* Summary. No overall verdict or score (R-3034): the flagged lines are the answer */}
       {report && !data.notChecked?.length && (
-        <div
-          data-tour="verdict-banner"
-          className="border p-4 mb-6"
-          style={{ borderColor: verdictColor(displayVerdict) }}
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div
-                className="w-3 h-3"
-                style={{ background: verdictColor(displayVerdict) }}
-              />
-              <span
-                className="text-xl tracking-widest uppercase font-bold"
-                style={{ color: verdictColor(displayVerdict) }}
-              >
-                {displayVerdict.replaceAll("_", " ")}
-              </span>
-              {hasScoreAdjustment && (
-                <span className="text-[10px] text-[var(--text-dim)] uppercase tracking-wider">
-                  ({dismissedCount} dismissed)
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="text-3xl font-bold text-[var(--text-bright)]">
-                {displayScore}
-              </div>
-              <div className="text-[10px] text-[var(--text-dim)] uppercase">/ 100</div>
-              {hasScoreAdjustment && (
-                <div className="text-[10px] text-[var(--text-dim)] line-through">
-                  {adjustedScore!.originalRiskScore}
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="mt-3">
+        <div data-tour="verdict-banner" className="border border-[var(--border)] p-4 mb-6">
+          <div>
             <p className={`text-sm text-[var(--text)] leading-relaxed ${!summaryExpanded ? "line-clamp-3" : ""}`}>
               {report.summary}
             </p>
@@ -1401,30 +1347,6 @@ function ResultsContent() {
                 {summaryExpanded ? "Show less" : "Show more"}
               </button>
             )}
-          </div>
-          {/* Full-width risk score bar with threshold markers */}
-          <div className="relative w-full h-2 bg-[var(--bg-surface)] mt-3">
-            <div
-              className="h-full transition-all"
-              style={{
-                width: `${Math.min(100, Math.max(0, displayScore))}%`,
-                background: riskBarColor(displayScore),
-              }}
-            />
-            {[30, 60, 80].map((t) => (
-              <div
-                key={t}
-                className="absolute top-0 h-full w-px bg-[var(--text-dim)] opacity-30"
-                style={{ left: `${t}%` }}
-              />
-            ))}
-          </div>
-          <div className="relative w-full text-[8px] text-[var(--text-dim)] mt-0.5 h-3">
-            <span className="absolute left-0">0</span>
-            <span className="absolute" style={{ left: "30%", transform: "translateX(-50%)" }}>30</span>
-            <span className="absolute" style={{ left: "60%", transform: "translateX(-50%)" }}>60</span>
-            <span className="absolute" style={{ left: "80%", transform: "translateX(-50%)" }}>80</span>
-            <span className="absolute right-0">100</span>
           </div>
         </div>
       )}

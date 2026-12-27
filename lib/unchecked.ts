@@ -21,11 +21,13 @@ export function unchecked(r: Row): string[] {
 
 export const notCheckedText = (parts: string[]) => `Not checked: the ${parts.join(" and ")} step${parts.length > 1 ? "s" : ""} did not finish, so there is no verdict.`;
 
-/** The row as it may be shown: no verdict, score, rating or summary of a check that crashed. */
+/** The row as it may be shown. No check shows an overall verdict or score: measured against what we published they were
+ *  not reliable, so the flagged lines are the answer (R-3034). Stored rows stay as they are.
+ *  A check that crashed also shows no rating or summary. */
 export function shown<T extends Row>(r: T): T & { notChecked: string[] } {
   const notChecked = unchecked(r);
-  if (!notChecked.length) return { ...r, notChecked };
   const report = r.synthesis as Record<string, unknown> | null | undefined;
+  const crashed = notChecked.length ? { riskDashboard: null, summary: notCheckedText(notChecked) } : {};
   return { ...r, notChecked, verdict: null, riskScore: null, originalRiskScore: null, originalVerdict: null,
-    ...(report ? { synthesis: { ...report, verdict: null, riskScore: null, riskDashboard: null, summary: notCheckedText(notChecked) } } : {}) };
+    ...(report ? { synthesis: { ...report, verdict: null, riskScore: null, ...crashed } } : {}) };
 }
